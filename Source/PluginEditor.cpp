@@ -175,11 +175,11 @@ void ChorusEditor::paint(juce::Graphics& g)
     for(int i=0;i<count;++i)label(captions[i],muted,12,39+i*208,101,198,26);
     if(count==0){
         label(active==11?"VARISPEED    /    THREE TAPS":"TRI-CHORUS    /    THREE VOICES",teal,15,42,102,770,30);
-        label(active==11?"Early left, centre reference, late right. Sides blends the outer taps with the centre.":"Three offset sweeps spread across the stereo field.",paper,15,42,133,810,30);
+        label(active==11?"Left stays early, right stays late. Their pitch shifts trade places as the taps turn.":"Three offset sweeps spread across the stereo field.",paper,15,42,133,810,30);
     }
     for(size_t i=0;i<knobs.size();++i)if(knobs[i].isVisible())
         label(names[i],i>=11?amber:muted,12,knobs[i].getX(),194,knobs[i].getWidth(),24,true);
     g.setColour(panel);g.fillRect(30,357,836,2);
     label(active==11?"STUDIO    /    VARISPEED":active>=8?"PEDAL    /    FLANGER":active>=4&&active<=6?"RACK    /    DIGITAL":"ANALOG    /    BBD",teal,12,31,366,500,32);
-    label("0.2.1",muted,13,816,366,55,32);
+    label("0.2.2",muted,13,816,366,55,32);
 }

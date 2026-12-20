@@ -1,4 +1,4 @@
-# Analog Chorus Collection 0.2.1
+# Analog Chorus Collection 0.2.2
 
 JUCE 8.0.10, C++17, VST3 and standalone. The product name, plugin code and original parameter positions are unchanged.
 
@@ -9,7 +9,7 @@ Three taps read the same recorded input. All three are delayed. The centre is fi
 - Speed +/- sets opposing playback offsets. At 0.15% the early side advances 1.5 ms per second and the late side falls back by the same amount. At zero, the taps hold their positions.
 - Random Depth defaults to zero. Turn it up to vary each speed smoothly and independently by up to 65% of its offset.
 - Sides blends the centre tap with the outer pair. Width controls the pair's panning. At full width and full Sides the left output is the fast tap and the right output is the slow tap.
-- Live playback has finite travel. At 16 ms displacement a short overlap returns the outside taps toward the centre. This can briefly colour sustained notes. No direct input or tri-chorus is mixed into this bank.
+- Continuous travel trial. Each outer tap stays on its own side of the centre. Its read speed changes smoothly between faster and slower near the two limits, passing through unison. There is no splice, extra head or signal crossfade. At 0.15% and zero random depth the taps change direction about every ten seconds. These are alternating pitch shifts, not fixed stereo detuning.
 
 This is an original live approximation inspired by the user's Images and Words reference. Session settings are unverified. This version replaces the experimental 0.2.0 studio controls. It preserves the original 0.1.2 parameter positions.
 

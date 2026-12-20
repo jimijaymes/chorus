@@ -113,22 +113,21 @@ void ChorusProcessor::renderStudio(juce::AudioBuffer<float>& buffer,int channels
     {
         studioControls=target;
         reels={};
-        reels[0].phase=reels[1].phase=.002*fs;
+        reels[0].phase=reels[1].phase=.001*fs;
         reels[0].seed=0x614ec3u;
         reels[1].seed=0x8c2b37u;
         studioReady=true;
     }
     const double smoothing=1.-std::exp(-1./(.025*fs));
-    // Both tapes begin in sync. Each reads 1 +/- speed input samples per
-    // output sample. Position is accumulated, never inferred from an LFO.
-    const double travel=.016*fs;
-    const double join=.00008*fs;
+    // Phase measures travel along the full out-and-back path, in samples.
+    // Only its coordinate wraps. Audio always comes from the same read head.
+    const double innerOffset=.001*fs, travel=.015*fs, turn=.00025*fs;
     for(int i=0;i<buffer.getNumSamples();++i)
     {
         for(size_t j=0;j<target.size();++j)
             studioControls[j]+=smoothing*(target[j]-studioControls[j]);
         const auto [speed,depth,spread,amount,level]=studioControls;
-        float delay[2],alternate[2],fade[2];
+        float delay[2];
         for(size_t j=0;j<2;++j)
         {
             auto& reel=reels[j];
@@ -143,24 +142,25 @@ void ChorusProcessor::renderStudio(juce::AudioBuffer<float>& buffer,int channels
             const double wander=reel.from+(reel.to-reel.from)*x*x*(3.-2.*x);
             reel.randomPhase+=(j==0?.83:.67)/fs;
             const double sign=j==0?-1.:1.;
-            delay[j]=(float)(centre+sign*reel.phase);
-            alternate[j]=(float)(centre+sign*(reel.phase-travel));
-            // Bounded live buffer only. Bring the next take in over a short
-            // overlap at the boundary, instead of mixing read heads throughout.
-            const double t=juce::jlimit(0.,1.,(reel.phase-travel)/join);
-            fade[j]=(float)(t*t*(3.-2.*t));
+            // A rounded triangle maintains a constant tape-speed difference
+            // between turns. Match both delay and slope at the quadratic joins.
+            const double d=travel-std::abs(reel.phase-travel);
+            double offset=d;
+            if(d<turn) offset=.5*(turn+d*d/turn);
+            else if(d>travel-turn)
+            {
+                const double end=travel-d;
+                offset=travel-.5*(turn+end*end/turn);
+            }
+            delay[j]=(float)(centre+sign*(innerOffset+offset));
             reel.phase+=speed*(1.+.65*depth*wander);
-            if(reel.phase>=travel+join)reel.phase-=travel;
+            if(reel.phase>=2.*travel)reel.phase-=2.*travel;
         }
         for(int ch=0;ch<channels;++ch)
         {
             auto& line=studio[(size_t)ch];
-            auto take=[&](size_t j){
-                const float y=line.read(delay[j]);
-                return fade[j]==0.f?y:y+fade[j]*(line.read(alternate[j])-y);
-            };
             const float side=channels==1?0.f:(float)(ch==0?spread:-spread);
-            const float wet=(.5f+.5f*side)*take(0)+(.5f-.5f*side)*take(1);
+            const float wet=(.5f+.5f*side)*line.read(delay[0])+(.5f-.5f*side)*line.read(delay[1]);
             const float centreTap=line.read((float)centre);
             line.push(buffer.getSample(ch,i));
             buffer.setSample(ch,i,(float)(level*((1.-amount)*centreTap+amount*wet)));
