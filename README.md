@@ -1,17 +1,23 @@
-# Analog Chorus Collection 0.2.2
+# Analog Chorus Collection 0.2.3
 
 JUCE 8.0.10, C++17, VST3 and standalone. The product name, plugin code and original parameter positions are unchanged.
 
 ## Varispeed Ensemble
 
-Three taps read the same recorded input. All three are delayed. The centre is fixed at 20 ms and the two outside taps start at 18 and 22 ms. The bank reports the centre latency to the host. Select the bank before playback so the host can refresh compensation.
+Three taps start at 6 ms. The centre is fixed. One random control signal moves both outside taps by the same amount in opposite directions. For displacement D ≥ 0 the delays are 6 − D, 6 and 6 + D ms. No undelayed signal or pitch shifter is mixed in. The host receives the centre delay rounded to the nearest sample. Select the bank before playback so the host can refresh compensation.
 
-- Speed +/- sets opposing playback offsets. At 0.15% the early side advances 1.5 ms per second and the late side falls back by the same amount. At zero, the taps hold their positions.
-- Random Depth defaults to zero. Turn it up to vary each speed smoothly and independently by up to 65% of its offset.
-- Sides blends the centre tap with the outer pair. Width controls the pair's panning. At full width and full Sides the left output is the fast tap and the right output is the slow tap.
-- Continuous travel trial. Each outer tap stays on its own side of the centre. Its read speed changes smoothly between faster and slower near the two limits, passing through unison. There is no splice, extra head or signal crossfade. At 0.15% and zero random depth the taps change direction about every ten seconds. These are alternating pitch shifts, not fixed stereo detuning.
+| Control | Default | Behaviour |
+| --- | ---: | --- |
+| Varispeed | 0% | Manual motor slowdown creates a steady spread. Moving it bends pitch while the delay changes. |
+| Random Rate | 0.25 Hz | Nominal rate for smoothly interpolated random speed targets. |
+| Depth | 0.35 ms | Random excursion at neutral manual speed. The left range is 5.65–6 ms and the right range is 6–6.35 ms. |
+| Width | 80% | Pans the pair. Use 100% for isolated left and right taps. |
+| Mix | 50% | Blends the delayed centre with the outside taps. |
+| Output | 0 dB | Final gain. |
 
-This is an original live approximation inspired by the user's Images and Words reference. Session settings are unverified. This version replaces the experimental 0.2.0 studio controls. It preserves the original 0.1.2 parameter positions.
+A virtual tape transport integrates distance between record and playback heads with a 72 ms motor time constant. Its changing transit time drives the late tap. The early tap mirrors it around the centre. Manual speed adds spread to the random movement. When motion stops pitch returns to normal. No periodic splice or delay reset is needed.
+
+An original studio doubling effect inspired by the user's Images and Words reference. No album session settings are claimed. Studio controls replace earlier experimental controls. Original 0.1.2 parameter positions are preserved.
 
 ## Collection
 

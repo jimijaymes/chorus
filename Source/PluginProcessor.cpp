@@ -76,8 +76,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChorusProcessor::createLayou
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"polySweepFilter",1},"Polychorus Sweep Filter",false));
     // A separate bank preserves the 11 original normalized model automation positions.
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"studio",1},"Studio bank",false));
-    l.add(std::make_unique<F>(juce::ParameterID{"speedOffset",1},"Tape speed offset (%)",juce::NormalisableRange<float>(0.f,.3f,.001f),.15f));
-    l.add(std::make_unique<F>(juce::ParameterID{"randomDepth",1},"Random depth",juce::NormalisableRange<float>(0.f,1.f,.001f),0.f));
+    l.add(std::make_unique<F>(juce::ParameterID{"studioRate",1},"Random rate (Hz)",juce::NormalisableRange<float>(.05f,2.f,.001f),.25f));
+    l.add(std::make_unique<F>(juce::ParameterID{"studioDepth",1},"Random depth (ms)",juce::NormalisableRange<float>(0.f,1.5f,.001f),.35f));
+    l.add(std::make_unique<F>(juce::ParameterID{"varispeed",1},"Varispeed (%)",juce::NormalisableRange<float>(0.f,12.f,.01f),0.f));
     return l;
 }
 ChorusProcessor::ChorusProcessor()
@@ -85,8 +86,10 @@ ChorusProcessor::ChorusProcessor()
   parameters(*this,nullptr,"CHORUS",createLayout()) { startTimerHz(30); }
 void ChorusProcessor::timerCallback()
 {
-    const int requested=requestedLatency.load();
-    if(requested!=getLatencySamples())setLatencySamples(requested);
+    // Host notifications stay off the audio thread, even with the editor closed.
+    const bool aligned=parameters.getRawParameterValue("studio")->load()>.5f;
+    const int latency=aligned?centreSamples.load():0;
+    if(getLatencySamples()!=latency)setLatencySamples(latency);
 }
 bool ChorusProcessor::isBusesLayoutSupported(const BusesLayout& l) const
 {
@@ -98,72 +101,92 @@ void ChorusProcessor::prepareToPlay(double sr,int)
     fs=juce::jmax(8000.0,sr);
     for(auto& channel:voices) for(auto& voice:channel) voice.reset((int)(fs*0.85)+16);
     for(auto& line:studio) line.reset((int)(fs*0.08)+16);
-    centre=(int)std::round(fs*.020);
-    requestedLatency=parameters.getRawParameterValue("studio")->load()>.5f?centre:0;
-    setLatencySamples(requestedLatency.load());
+    centreSamples=(int)std::round(.006*fs);
+    const bool aligned=parameters.getRawParameterValue("studio")->load()>.5f;
+    setLatencySamples(aligned?centreSamples.load():0);
+    transport.travel.resize((size_t)(.016*fs)+8);
     studioReady=false;
     previousLine=-1;
 }
 
+void ChorusProcessor::Transport::reset(double gap,uint32_t initialSeed)
+{
+    seed=initialSeed;
+    velocity=rateScale=phase=1.;
+    target=start=0.;
+    oldest=0;
+    intervals=write=(int)std::ceil(gap);
+    distance=intervals;
+    std::fill_n(travel.begin(),intervals,1.);
+}
+
+double ChorusProcessor::Transport::step(double gap,double command,double depth,double increment,double inertia)
+{
+    // Smooth, irregular changes to motor speed, with no periodic return to zero.
+    if(phase>=1.)
+    {
+        phase-=1.;
+        start=target;
+        seed=seed*1664525u+1013904223u;
+        target=double(seed)/4294967295.;
+        seed=seed*1664525u+1013904223u;
+        rateScale=.75+.5*(double(seed)/4294967295.);
+    }
+    const double random=start+(target-start)*phase*phase*(3.-2.*phase);
+    phase+=increment*rateScale;
+    const double speed=command/(1.+depth*random);
+    velocity+=inertia*(speed-velocity);
+
+    // The tape between the two heads has a fixed physical length. Sum the
+    // distance travelled in successive sample intervals and interpolate the
+    // oldest interval to find when the playback head's sample was recorded.
+    const double lag=intervals-(distance-gap)/travel[(size_t)oldest];
+    travel[(size_t)write]=velocity;
+    write=(write+1)%(int)travel.size();
+    ++intervals;
+    distance+=velocity;
+    while(distance-travel[(size_t)oldest]>=gap)
+    {
+        distance-=travel[(size_t)oldest];
+        oldest=(oldest+1)%(int)travel.size();
+        --intervals;
+    }
+    return lag;
+}
+
 void ChorusProcessor::renderStudio(juce::AudioBuffer<float>& buffer,int channels,float width,float mix,float gain)
 {
-    const std::array<double,5> target{.01*parameters.getRawParameterValue("speedOffset")->load(),
-        parameters.getRawParameterValue("randomDepth")->load(),width,mix,gain};
+    const double gap=.006*fs;
+    const double inertia=1.-std::exp(-1./(.072*fs));
+    const std::array<double,6> target{parameters.getRawParameterValue("studioRate")->load(),
+        parameters.getRawParameterValue("studioDepth")->load(),width,mix,gain,
+        parameters.getRawParameterValue("varispeed")->load()*.01};
     if(!studioReady)
     {
         studioControls=target;
-        reels={};
-        reels[0].phase=reels[1].phase=.001*fs;
-        reels[0].seed=0x614ec3u;
-        reels[1].seed=0x8c2b37u;
+        transport.reset(gap,0x614ec3u);
         studioReady=true;
     }
     const double smoothing=1.-std::exp(-1./(.025*fs));
-    // Phase measures travel along the full out-and-back path, in samples.
-    // Only its coordinate wraps. Audio always comes from the same read head.
-    const double innerOffset=.001*fs, travel=.015*fs, turn=.00025*fs;
     for(int i=0;i<buffer.getNumSamples();++i)
     {
         for(size_t j=0;j<target.size();++j)
             studioControls[j]+=smoothing*(target[j]-studioControls[j]);
-        const auto [speed,depth,spread,amount,level]=studioControls;
-        float delay[2];
-        for(size_t j=0;j<2;++j)
-        {
-            auto& reel=reels[j];
-            if(reel.randomPhase>=1. || (reel.from==0. && reel.to==0.))
-            {
-                reel.randomPhase-=std::floor(reel.randomPhase);
-                reel.from=reel.to;
-                reel.seed=reel.seed*1664525u+1013904223u;
-                reel.to=reel.seed/2147483648.-1.;
-            }
-            const double x=reel.randomPhase;
-            const double wander=reel.from+(reel.to-reel.from)*x*x*(3.-2.*x);
-            reel.randomPhase+=(j==0?.83:.67)/fs;
-            const double sign=j==0?-1.:1.;
-            // A rounded triangle maintains a constant tape-speed difference
-            // between turns. Match both delay and slope at the quadratic joins.
-            const double d=travel-std::abs(reel.phase-travel);
-            double offset=d;
-            if(d<turn) offset=.5*(turn+d*d/turn);
-            else if(d>travel-turn)
-            {
-                const double end=travel-d;
-                offset=travel-.5*(turn+end*end/turn);
-            }
-            delay[j]=(float)(centre+sign*(innerOffset+offset));
-            reel.phase+=speed*(1.+.65*depth*wander);
-            if(reel.phase>=2.*travel)reel.phase-=2.*travel;
-        }
+        const auto [rate,depth,spread,amount,level,speed]=studioControls;
+        // One unipolar displacement in samples, mirrored around a fixed head.
+        // Speed and envelope are both shared. Neither side can cross the centre.
+        const double lag=transport.step(gap,1.-speed,depth/6.,rate/fs,inertia);
+        const double excursion=juce::jlimit(0.,gap*.5,lag-gap);
+        const double left=gap-excursion, right=gap+excursion;
         for(int ch=0;ch<channels;++ch)
         {
             auto& line=studio[(size_t)ch];
+            const float dry=buffer.getSample(ch,i);
             const float side=channels==1?0.f:(float)(ch==0?spread:-spread);
-            const float wet=(.5f+.5f*side)*line.read(delay[0])+(.5f-.5f*side)*line.read(delay[1]);
-            const float centreTap=line.read((float)centre);
-            line.push(buffer.getSample(ch,i));
-            buffer.setSample(ch,i,(float)(level*((1.-amount)*centreTap+amount*wet)));
+            const float wet=(.5f+.5f*side)*line.read((float)left)+(.5f-.5f*side)*line.read((float)right);
+            const float reference=line.read((float)gap);
+            line.push(dry);
+            buffer.setSample(ch,i,(float)(level*((1.-amount)*reference+amount*wet)));
         }
     }
 }
@@ -181,7 +204,6 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
     const float drive=parameters.getRawParameterValue("drive")->load(); // DMM preamp gain only.
     const float gain=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("level")->load());
     const bool studioSelected=parameters.getRawParameterValue("studio")->load()>.5f;
-    requestedLatency=studioSelected?centre:0;
     if(studioSelected)
     {
         previousLine=-1;

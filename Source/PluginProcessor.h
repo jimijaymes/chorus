@@ -7,7 +7,7 @@ class ChorusProcessor final : public juce::AudioProcessor, private juce::Timer
 {
 public:
     ChorusProcessor();
-    ~ChorusProcessor() override { stopTimer(); }
+    ~ChorusProcessor() override {stopTimer();}
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -55,18 +55,21 @@ private:
         void reset(int size);
     };
     std::array<std::array<Voice, 6>, 2> voices;
-    // The host compensates the centre tap when the studio bank is active.
     std::array<Voice,2> studio;
     struct Transport {
-        double phase=0., randomPhase=0., from=0., to=0.;
+        std::vector<double> travel;
+        double distance=0., velocity=1., phase=1., rateScale=1., target=0., start=0.;
+        int oldest=0, write=0, intervals=0;
         uint32_t seed=1;
+        void reset(double gap, uint32_t initialSeed);
+        double step(double gap,double command,double depth,double increment,double inertia);
     };
-    std::array<Transport,2> reels{};
-    std::array<double,5> studioControls{};
-    bool studioReady=false;
-    int previousLine=-1, centre=0;
-    std::atomic<int> requestedLatency{0};
+    Transport transport;
+    std::array<double,6> studioControls{};
+    std::atomic<int> centreSamples{0};
     void timerCallback() override;
+    bool studioReady=false;
+    int previousLine=-1;
     void renderStudio(juce::AudioBuffer<float>&, int channels, float width, float mix, float gain);
     double fs = 48000.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChorusProcessor)
