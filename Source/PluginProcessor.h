@@ -42,8 +42,9 @@ private:
         float digitalHeld=0.0f;
         float heldBbd=0.0f, previousBbd=0.0f;
         float bbdCharge=0.0f;
-        int write = 0;
-        double phase = 0.0;
+        int write = 0, valid=0, bbdValid=0;
+        void clearHistory();
+        double phase = 0.0, jitterPhase = 0.0;
         float dc = 0.0f, dcIn = 0.0f, tone = 0.0f, comp = 0.0f, pre = 0.0f;
         float preDcIn=0,preDc=0,env=0,antiAlias=0,deEmphasis=0,adcLow=0,dacLow=0;
         float feedbackSample=0,feedbackLow=0;
@@ -54,8 +55,15 @@ private:
         void reset(int size);
     };
     std::array<std::array<Voice, 6>, 2> voices;
-    std::array<std::vector<float>,2> dryDelay;
-    std::array<int,2> dryWrite{{0,0}};
+    // Two independent histories, shared transport and five fractional read heads.
+    std::array<Voice,2> studio;
+    std::array<double,5> transport{};
+    std::array<double,2> reel{};
+    std::array<float,6> studioControls{};
+    bool studioReady=false;
+    int previousLine=-1;
+    void renderStudio(juce::AudioBuffer<float>&, int channels, float width, float mix, float gain);
     double fs = 48000.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChorusProcessor)
 };
+

@@ -1,21 +1,29 @@
 #pragma once
 #include "PluginProcessor.h"
-class ChorusEditor final : public juce::AudioProcessorEditor, private juce::AudioProcessorValueTreeState::Listener
+
+class ChorusEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     explicit ChorusEditor(ChorusProcessor&);
     ~ChorusEditor() override;
-    void parameterChanged(const juce::String&,float) override;
-    void updateModelControls();
-    void resized() override;
     void paint(juce::Graphics&) override;
+    void resized() override;
 private:
+    struct Style final : juce::LookAndFeel_V4
+    {
+        void drawRotarySlider(juce::Graphics&, int,int,int,int,float,float,float,juce::Slider&) override;
+    } style;
     ChorusProcessor& processor;
-    juce::ToggleButton ceMod{"Depth Mod"},bfMod{"Depth Mod"},polyFilter{"Sweep Filter"};
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> ceAttach,bfAttach,polyAttach;
-    std::vector<std::unique_ptr<juce::Slider>> sliders;
-    std::vector<std::unique_ptr<juce::ComboBox>> combos;
-    std::vector<std::unique_ptr<juce::Label>> labels;
-    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> sliderAttachments;
-    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> comboAttachments;
+    juce::ComboBox model;
+    std::array<juce::ComboBox,4> options;
+    std::array<juce::String,4> optionIds, captions;
+    std::array<juce::Slider,15> knobs;
+    std::array<juce::String,15> names;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,15> links;
+    int active=-1, lastMode=-1, lastEngine=-1, count=0;
+    int value(const juce::String&) const;
+    void set(const juce::String&,int);
+    void timerCallback() override;
+    void rebuild();
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChorusEditor)
 };

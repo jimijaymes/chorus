@@ -1,169 +1,186 @@
 #include "PluginEditor.h"
-ChorusEditor::ChorusEditor(ChorusProcessor& p) : AudioProcessorEditor(&p), processor(p)
+namespace {
+const juce::Colour ink(0xff101b26), panel(0xff192b39), paper(0xfff3eedf),
+                   teal(0xff60e4cf), amber(0xffffb379), muted(0xffa6bccc);
+const char* ids[]={"rate","depth","drive","dmmFeedback","dmmDelay","dmmShortDelay",
+                   "flangeManual","flangeFeedback","driftHz","driftCents","layers",
+                   "splitCents","width","mix","level"};
+const char* titles[]={"RATE","DEPTH","PREAMP","FEEDBACK","DELAY","DELAY",
+                     "MANUAL","RESONANCE","DRIFT RATE","DRIFT","TRI BLEND",
+                     "SPLIT","WIDTH","MIX","OUTPUT"};
+}
+
+void ChorusEditor::Style::drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,
+                                          float pos,float start,float end,juce::Slider& slider)
 {
-    const char* knobs[] = {"rate","depth","mix","width","tone","drive","level"};
-    const char* titles[] = {"RATE","DEPTH","MIX","WIDTH","TONE","DRIVE","LEVEL"};
-    for (int i = 0; i < 7; ++i)
-    {
-        auto s = std::make_unique<juce::Slider>();
-        s->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        s->setTextBoxStyle(juce::Slider::TextBoxBelow,false,90,20);
-        s->setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(0xffd8aa65));
-        addAndMakeVisible(*s);
-        sliderAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,knobs[i],*s));
-        sliders.push_back(std::move(s));
-        auto l=std::make_unique<juce::Label>(); l->setText(titles[i],juce::dontSendNotification);
-        l->setJustificationType(juce::Justification::centred); l->setMinimumHorizontalScale(0.68f); addAndMakeVisible(*l); labels.push_back(std::move(l));
-    }
-    const char* ids[]={"model","quality","mode","monoStereo","dmmMode","junoMode","dmmEngine"};
-    const juce::StringArray choices[]={
-        {"CE-2 BBD","Deluxe Memory Man BBD","Dimension-style","Tri-Chorus","Midiverb II Chorus","SPX90 Symphonic","SPX990 Symphonic","Juno-60 Chorus","Boss BF-2 Flanger","Deluxe Electric Mistress","EHX Polychorus"},
-        {"Normal","High (2x modulation update)"},
-        {"Mode 1","Mode 2","Mode 3","Mode 4"},
-        {"Original Mono","Stereo (Opposite LFO)"},
-        {"Chorus","Vibrato"},
-        {"I","II","I+II"},
-        {"Short Modulation","Clocked BBD"}
+    const auto c=juce::Rectangle<int>(x,y,w,h).toFloat().getCentre();
+    const float r=juce::jmin(w,h)*.43f, angle=start+pos*(end-start);
+    const auto accent=slider.findColour(juce::Slider::rotarySliderFillColourId);
+    auto arc=[&](float stop,juce::Colour colour){
+        juce::Path p;
+        p.addCentredArc(c.x,c.y,r,r,0,start,stop,true);
+        g.setColour(colour);
+        g.strokePath(p,juce::PathStrokeType(3.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     };
-    for(int i=0;i<7;++i)
-    {
-        auto c=std::make_unique<juce::ComboBox>();
-        c->addItemList(choices[i],1); addAndMakeVisible(*c);
-        comboAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(p.parameters,ids[i],*c));
-        combos.push_back(std::move(c));
-    }
-    for(auto& s:sliders) s->textFromValueFunction=[](double v){return juce::String(v,1);};
-    sliders[0]->textFromValueFunction=[](double v){return juce::String(v,2)+" Hz";};
-    auto feedback=std::make_unique<juce::Slider>();
-    feedback->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    feedback->setTextBoxStyle(juce::Slider::TextBoxBelow,false,90,20);
-    feedback->textFromValueFunction=[](double v){return juce::String(v*100.,0)+"%";};
-    addAndMakeVisible(*feedback);
-    sliderAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,"dmmFeedback",*feedback));
-    sliders.push_back(std::move(feedback));
-    auto feedbackLabel=std::make_unique<juce::Label>();
-    feedbackLabel->setText("FEEDBACK",juce::dontSendNotification);
-    feedbackLabel->setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(*feedbackLabel);
-    labels.push_back(std::move(feedbackLabel));
-    auto delay=std::make_unique<juce::Slider>();
-    delay->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    delay->setTextBoxStyle(juce::Slider::TextBoxBelow,false,90,20);
-    delay->textFromValueFunction=[](double v){return juce::String(v,1)+" ms";};
-    addAndMakeVisible(*delay);
-    sliderAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,"dmmDelay",*delay));
-    sliders.push_back(std::move(delay));
-    auto shortDelay=std::make_unique<juce::Slider>();
-    shortDelay->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    shortDelay->setTextBoxStyle(juce::Slider::TextBoxBelow,false,90,20);
-    shortDelay->textFromValueFunction=[](double v){return juce::String(v,1)+" ms";};
-    addAndMakeVisible(*shortDelay);
-    sliderAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,"dmmShortDelay",*shortDelay));
-    sliders.push_back(std::move(shortDelay));
-    auto shortLabel=std::make_unique<juce::Label>();
-    shortLabel->setText("SHORT TIME",juce::dontSendNotification);
-    shortLabel->setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(*shortLabel);
-    labels.push_back(std::move(shortLabel));
-    auto delayLabel=std::make_unique<juce::Label>();
-    delayLabel->setText("DELAY TIME",juce::dontSendNotification);
-    delayLabel->setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(*delayLabel);
-    labels.push_back(std::move(delayLabel));
-    for(const auto& spec:std::array<std::pair<const char*,const char*>,2>{{{"flangeManual","MANUAL / TUNE"},{"flangeFeedback","RESONANCE / COLOR"}}})
-    {
-        auto knob=std::make_unique<juce::Slider>();
-        knob->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        knob->setTextBoxStyle(juce::Slider::TextBoxBelow,false,90,20);
-        addAndMakeVisible(*knob);
-        sliderAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,spec.first,*knob));
-        sliders.push_back(std::move(knob));
-        auto label=std::make_unique<juce::Label>();
-        label->setText(spec.second,juce::dontSendNotification);
-        label->setJustificationType(juce::Justification::centred);
-        addAndMakeVisible(*label);
-        labels.push_back(std::move(label));
-    }
-    addAndMakeVisible(ceMod);addAndMakeVisible(bfMod);addAndMakeVisible(polyFilter);
-    ceAttach=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.parameters,"ceDepthMod",ceMod);
-    bfAttach=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.parameters,"bfDepthMod",bfMod);
-    polyAttach=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.parameters,"polySweepFilter",polyFilter);
-    setSize(900, 520);
-    p.parameters.addParameterListener("model",this); p.parameters.addParameterListener("dmmEngine",this); updateModelControls();
+    arc(end,juce::Colour(0xff395262));
+    arc(angle,accent);
+    g.setColour(ink); g.fillEllipse(c.x-r+6,c.y-r+6,2*r-12,2*r-12);
+    g.setColour(paper);
+    g.drawLine({c.getPointOnCircumference(r*.38f,angle),c.getPointOnCircumference(r*.75f,angle)},3.f);
 }
-ChorusEditor::~ChorusEditor(){processor.parameters.removeParameterListener("model",this);processor.parameters.removeParameterListener("dmmEngine",this);}
-void ChorusEditor::parameterChanged(const juce::String&,float){juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ChorusEditor>(this)](){if(safe!=nullptr)safe->updateModelControls();});}
-void ChorusEditor::updateModelControls(){
-    const int m=juce::jlimit(0,10,(int)processor.parameters.getRawParameterValue("model")->load());
-    const bool dimension=m==2,digital=m>=4&&m<=6,flanger=m>=8;
-    // Hardware-mode chorus units expose presets rather than independent speed/depth.
-    sliders[0]->setVisible((!dimension&&!digital&&m!=7));labels[0]->setVisible(!dimension&&!digital&&m!=7);
-    sliders[1]->setVisible(!dimension&&!digital&&m!=7);labels[1]->setVisible(!dimension&&!digital&&m!=7);
-    sliders[4]->setVisible(false);labels[4]->setVisible(false);
-    sliders[5]->setVisible(m==1);labels[5]->setVisible(m==1);
-    labels[5]->setText("PREAMP GAIN",juce::dontSendNotification);
-    labels[1]->setText(m==1?"MOD DEPTH":"DEPTH",juce::dontSendNotification);
-    combos[2]->setVisible(dimension||digital);
-    combos[3]->setVisible(m<=1||flanger);
-    combos[4]->setVisible(m==1);
-    combos[5]->setVisible(m==7);
-    combos[6]->setVisible(m==1);
-    sliders[7]->setVisible(m==1);labels[7]->setVisible(m==1);
-    sliders[10]->setVisible(flanger);labels[10]->setVisible(flanger);
-    sliders[11]->setVisible(flanger);labels[11]->setVisible(flanger);
-    combos[2]->setVisible(dimension||digital||flanger);
-    const bool shortEngine=processor.parameters.getRawParameterValue("dmmEngine")->load()<0.5f;
-    sliders[8]->setVisible(m==1&&!shortEngine);labels[8]->setVisible(m==1&&!shortEngine);
-    sliders[9]->setVisible(m==1&&shortEngine);labels[9]->setVisible(m==1&&shortEngine);
-    ceMod.setVisible(m==0);bfMod.setVisible(m==8);polyFilter.setVisible(m==10);
-    combos[2]->changeItemText(1,m==9?"Flange":m==10?"Filter Matrix":m==8?"Stock delay":"Mode 1");
-    combos[2]->changeItemText(2,m==9?"Filter Matrix":m==10?"Flange":m==8?"Extended delay":"Mode 2");
-    combos[2]->changeItemText(3,m==10?"Chorus":m==9?"Flange (legacy)":m==8?"Stock delay (legacy)":"Mode 3");
-    combos[2]->changeItemText(4,m==10?"Double Track":m==9?"Flange (legacy)":m==8?"Stock delay (legacy)":"Mode 4");
-    sliders[1]->setVisible(m!=9&&!dimension&&!digital&&m!=7);labels[1]->setVisible(sliders[1]->isVisible());
-    labels[10]->setText(m==9?"RANGE":m==10?"TUNE / DELAY":"MANUAL / TUNE",juce::dontSendNotification);
-    combos[3]->changeItemText(1,m==10?"Mono":"Original Mono");
-    combos[3]->changeItemText(2,m==10?"Stereo":"Stereo (Opposite LFO)");
-    labels[11]->setText(m==9?"COLOR":m==10?"FEEDBACK":"RESONANCE",juce::dontSendNotification);
-    sliders[11]->textFromValueFunction=[](double v){return juce::String((v+.9)/1.8*100.,0)+"%";};
-    resized();
-}
-void ChorusEditor::paint(juce::Graphics& g)
+
+ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processor(p)
 {
-    g.fillAll(juce::Colour(0xff151b20));
-    g.setColour(juce::Colour(0xffe3c18a)); g.setFont(28.0f);
-    g.drawText("ANALOG CHORUS COLLECTION",25,20,getWidth()-50,42,juce::Justification::centred);
-    g.setColour(juce::Colours::lightgrey); g.setFont(14.0f);
-    g.drawText("Chorus / Flanger: CE-2, DMM, Juno, BF-2, Mistress, Polychorus + digital models",25,66,getWidth()-50,24,juce::Justification::centred);
-    g.drawText("MODEL",55,110,130,22,juce::Justification::centred);
-    g.drawText("QUALITY",540,85,180,22,juce::Justification::centred);
-    g.setColour(juce::Colour(0xff75818c));
-    g.drawText("Original DSP approximations; not factory-preset or measured hardware clones",20,494,getWidth()-40,22,juce::Justification::centred);
+    style.setColour(juce::ComboBox::backgroundColourId,ink);
+    style.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff435869));
+    style.setColour(juce::ComboBox::textColourId,paper);
+    style.setColour(juce::ComboBox::arrowColourId,teal);
+    setLookAndFeel(&style);
+    addAndMakeVisible(model);
+    model.addSectionHeading("STUDIO");
+    model.addItem("Varispeed Ensemble",12);
+    model.addSectionHeading("CHORUS");
+    auto labels=processor.parameters.getParameter("model")->getAllValueStrings();
+    for(int i=0;i<labels.size();++i){
+        if(i==8) model.addSectionHeading("FLANGER");
+        model.addItem(labels[i],i+1);
+    }
+    model.onChange=[this]{
+        int id=model.getSelectedId();
+        if(id<=0)return;
+        if(id!=12)set("model",id-1);
+        set("studio",id==12);
+        timerCallback();
+    };
+    for(size_t i=0;i<options.size();++i){
+        addChildComponent(options[i]);
+        options[i].onChange=[this,i]{
+            int id=options[i].getSelectedId();
+            if(id>0)set(optionIds[i],id-1);
+            timerCallback();
+        };
+    }
+    for(size_t i=0;i<std::size(ids);++i){
+        auto& k=knobs[i];
+        names[i]=titles[i];
+        addChildComponent(k);
+        k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        k.setTextBoxStyle(juce::Slider::TextBoxBelow,false,88,22);
+        k.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
+        k.setColour(juce::Slider::textBoxTextColourId,paper);
+        k.setColour(juce::Slider::rotarySliderFillColourId,i>=13?amber:teal);
+        links[i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,ids[i],k);
+        const bool percent=i==1||i==2||i==3||i==6||i==10||i==12||i==13;
+        const juce::String unit=percent?" %":i==14?" dB":i==4||i==5?" ms":i==8?" Hz":i==9||i==11?" ct":"";
+        k.textFromValueFunction=[unit,percent](double v){
+            return juce::String(percent?v*100.:v,percent?1:unit==" Hz"?3:2)+unit;
+        };
+        k.valueFromTextFunction=[percent](const juce::String& t){return t.getDoubleValue()/(percent?100.:1.);};
+        k.updateText();
+    }
+    timerCallback();
+    setSize(896,408);
+    startTimerHz(24);
+}
+ChorusEditor::~ChorusEditor(){stopTimer();setLookAndFeel(nullptr);}
+int ChorusEditor::value(const juce::String& id) const
+{
+    return juce::roundToInt(processor.parameters.getRawParameterValue(id)->load());
+}
+void ChorusEditor::set(const juce::String& id,int v)
+{
+    auto* p=processor.parameters.getParameter(id);
+    if(value(id)==v)return;
+    p->beginChangeGesture();
+    p->setValueNotifyingHost(p->convertTo0to1((float)v));
+    p->endChangeGesture();
+}
+void ChorusEditor::timerCallback()
+{
+    int m=value("studio")?11:value("model"), mode=value("mode"),engine=value("dmmEngine");
+    if(m!=active||mode!=lastMode||engine!=lastEngine){
+        active=m;lastMode=mode;lastEngine=engine;
+        model.setSelectedId(m+1,juce::dontSendNotification);
+        rebuild();
+    }
+    for(int i=0;i<count;++i){
+        auto& box=options[i];
+        int v=value(optionIds[i]);
+        // Legacy duplicate positions recall the same DSP as the first or last bank.
+        if(v>=box.getNumItems())v=active==8||active==9?0:box.getNumItems()-1;
+        box.setSelectedId(v+1,juce::dontSendNotification);
+    }
+}
+void ChorusEditor::rebuild()
+{
+    count=0;
+    for(auto& box:options)box.setVisible(false);
+    auto choice=[this](const char* title,const char* id,juce::StringArray list){
+        auto& box=options[count];
+        captions[count]=title; optionIds[count++]=id;
+        box.clear(juce::dontSendNotification);
+        box.addItemList(list,1); box.setVisible(true);
+    };
+    const int m=active;
+    const bool flange=m>=8&&m<=10, digital=m>=4&&m<=6;
+    const bool fixed=(m==9&&lastMode==1)||(m==10&&(lastMode==0||lastMode==3));
+    if(m==1){
+        choice("LINE","dmmEngine",{"Short BBD","Full BBD"});
+        choice("MODULATION","dmmMode",{"Chorus","Vibrato"});
+    }
+    if(m==2)choice("PATTERN","mode",{"I","II","III","IV"});
+    if(digital)choice("BANK","mode",{"Short","Medium","Long"});
+    if(m==7)choice("CHORUS","junoMode",{"I","II","I + II"});
+    if(m==8)choice("DELAY RANGE","mode",{"Stock","Extended"});
+    if(m==9)choice("OPERATION","mode",{"Flange","Filter Matrix"});
+    if(m==10)choice("OPERATION","mode",{"Filter Matrix","Flange","Chorus","Double Track"});
+    if(m==0||m==8)choice("DEPTH RANGE",m==0?"ceDepthMod":"bfDepthMod",{"Stock","Extended"});
+    if(m==10&&!fixed)choice("SWEEP","polySweepFilter",{"Triangle","Sine"});
+    if(m<=1||(flange&&!(fixed&&m==9)))choice("WET ROUTING","monoStereo",m==10?juce::StringArray{"In phase","Invert right"}:juce::StringArray{"Linked","Opposite LFO"});
+
+    names[6]=m==9?"RANGE":"MANUAL";
+    for(auto& k:knobs)k.setVisible(false);
+    auto show=[this](int i){knobs[i].setVisible(true);};
+    if(m==11){show(11);show(8);show(9);show(10);}
+    else{
+        if(!fixed&&m!=2&&m!=7)show(0);
+        if(!fixed&&m!=2&&m!=7&&!digital&&m!=9)show(1);
+        if(m==1){show(2);show(3);show(lastEngine?4:5);}
+        if(flange){show(6);show(7);}
+    }
+    if(m==2||digital||m==11)show(12);
+    show(13);show(14);
+    resized();repaint();
 }
 void ChorusEditor::resized()
 {
-    combos[0]->setBounds(195,110,325,28); combos[1]->setBounds(585,110,235,28);
-    combos[2]->setBounds(195,150,325,28);
-    combos[3]->setBounds(540,150,310,28);
-    if(processor.parameters.getRawParameterValue("model")->load()<=1) combos[3]->setBounds(195,150,325,28);
-    ceMod.setBounds(195,184,160,28);bfMod.setBounds(195,184,160,28);polyFilter.setBounds(195,184,160,28);
-    combos[4]->setBounds(540,150,310,28);
-    combos[5]->setBounds(195,150,325,28);
-    combos[6]->setBounds(540,184,310,28);
-    labels[7]->setBounds(55,360,130,24);
-    sliders[7]->setBounds(55,385,130,105);
-    labels[8]->setBounds(205,360,130,24);
-    sliders[8]->setBounds(205,385,130,105);
-    labels[9]->setBounds(205,360,130,24);
-    sliders[9]->setBounds(205,385,130,105);
-    labels[10]->setBounds(390,360,160,24);
-    sliders[10]->setBounds(405,385,130,105);
-    labels[11]->setBounds(570,360,175,24);
-    sliders[11]->setBounds(590,385,130,105);
-    for(int i=0;i<7;++i)
-    {
-        const int x=30+i*110;
-        labels[(size_t)i]->setBounds(x,220,100,24);
-        sliders[(size_t)i]->setBounds(x,247,100,105);
+    model.setBounds(554,27,312,40);
+    for(int i=0;i<count;++i)options[i].setBounds(38+i*208,130,196,32);
+    int n=0;
+    for(auto& k:knobs)if(k.isVisible())++n;
+    const int step=juce::jmin(150,840/juce::jmax(1,n));
+    int x=(getWidth()-step*n)/2;
+    constexpr int order[]={0,1,2,3,4,5,6,7,11,9,8,10,12,13,14};
+    for(int i:order)if(knobs[i].isVisible()){knobs[i].setBounds(x,219,step,119);x+=step;}
+}
+void ChorusEditor::paint(juce::Graphics& g)
+{
+    g.fillAll(ink);
+    auto label=[&](juce::String t,juce::Colour c,float size,int x,int y,int w,int h,bool centre=false){
+        g.setColour(c);g.setFont(juce::Font(juce::FontOptions(size,juce::Font::bold)));
+        g.drawText(t,x,y,w,h,centre?juce::Justification::centred:juce::Justification::centredLeft);
+    };
+    label("JIMIJAYMES    /    MODULATION",teal,12,30,14,465,19);
+    label("Analog Chorus Collection",paper,29,29,34,500,38);
+    g.setColour(panel);g.fillRoundedRectangle(20,91,856,88,11);
+    for(int i=0;i<count;++i)label(captions[i],muted,12,39+i*208,101,198,26);
+    if(count==0){
+        label(active==11?"VARISPEED    /    TWO TAKES + THREE VOICES":"TRI-CHORUS    /    THREE VOICES",teal,15,42,102,770,30);
+        label(active==11?"Split detunes the takes in opposite directions. Add drift for movement or blend in the trio.":"Three offset sweeps spread across the stereo field.",paper,15,42,133,810,30);
     }
+    for(size_t i=0;i<knobs.size();++i)if(knobs[i].isVisible())
+        label(names[i],i>=13?amber:muted,12,knobs[i].getX(),194,knobs[i].getWidth(),24,true);
+    g.setColour(panel);g.fillRect(30,357,836,2);
+    label(active==11?"STUDIO    /    VARISPEED":active>=8?"PEDAL    /    FLANGER":active>=4&&active<=6?"RACK    /    DIGITAL":"ANALOG    /    BBD",teal,12,31,366,500,32);
+    label("0.2.0",muted,13,816,366,55,32);
 }

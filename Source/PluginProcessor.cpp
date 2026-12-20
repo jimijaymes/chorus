@@ -20,8 +20,14 @@ void ChorusProcessor::Voice::reset(int size)
 {
     delay.assign((size_t)size,0.0f);
     bbd.assign(4096,0.0f);
+    clearHistory();
+}
+void ChorusProcessor::Voice::clearHistory()
+{
+    // Invalidate old packets without clearing or resizing buffers in processBlock.
+    valid=bbdValid=0;
     bbdWrite=0; clockPhase=0.0; digitalPhase=0.0; digitalHeld=0.0f; heldBbd=previousBbd=bbdCharge=0.0f;
-    write=0; phase=0.0; dc=dcIn=tone=comp=pre=preDcIn=preDc=env=antiAlias=deEmphasis=adcLow=dacLow=feedbackSample=feedbackLow=flPre1=flPre2=flPost1=flPost2=flHpIn=flHpOut=0.0f; rng=0x91e10da5u;
+    write=0; phase=jitterPhase=0.0; dc=dcIn=tone=comp=pre=preDcIn=preDc=env=antiAlias=deEmphasis=adcLow=dacLow=feedbackSample=feedbackLow=flPre1=flPre2=flPost1=flPost2=flHpIn=flHpOut=0.0f; rng=0x91e10da5u;
 }
 float ChorusProcessor::Voice::read(float delaySamples) const
 {
@@ -29,7 +35,7 @@ float ChorusProcessor::Voice::read(float delaySamples) const
     if(n<4 || !std::isfinite(delaySamples)) return 0.0f;
     const float p=(float)write-clampf(delaySamples,1.0f,(float)n-3.0f);
     const int i=(int)std::floor(p); const float frac=p-(float)i;
-    const auto at=[&](int index) {index%=n; if(index<0) index+=n; return delay[(size_t)index];};
+    const auto at=[&](int index) {index%=n; if(index<0) index+=n; return index<valid?delay[(size_t)index]:0.f;};
     // Cubic Hermite interpolation keeps moving-delay pitch modulation smooth.
     const float a=at(i-1),b=at(i),c=at(i+1),d=at(i+2);
     const float c0=b,c1=0.5f*(c-a),c2=a-2.5f*b+2.0f*c-0.5f*d,c3=0.5f*(d-a)+1.5f*(b-c);
@@ -38,6 +44,7 @@ float ChorusProcessor::Voice::read(float delaySamples) const
 void ChorusProcessor::Voice::push(float x)
 {
     if(delay.empty()) return;
+    if(valid<(int)delay.size()) ++valid;
     delay[(size_t)write]=std::isfinite(x)?x:0.0f; write=(write+1)%(int)delay.size();
 }
 juce::AudioProcessorValueTreeState::ParameterLayout ChorusProcessor::createLayout()
@@ -66,6 +73,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChorusProcessor::createLayou
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"ceDepthMod",1},"CE-2 Depth Mod",false));
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"bfDepthMod",1},"BF-2 Depth Mod",false));
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"polySweepFilter",1},"Polychorus Sweep Filter",false));
+    // A separate bank preserves the 11 original normalized model automation positions.
+    l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"studio",1},"Studio bank",false));
+    l.add(std::make_unique<F>(juce::ParameterID{"driftHz",1},"Transport rate",juce::NormalisableRange<float>(0.08f,0.8f,0.001f),0.19f));
+    l.add(std::make_unique<F>(juce::ParameterID{"driftCents",1},"Peak drift",juce::NormalisableRange<float>(0.f,9.f,0.01f),1.2f));
+    l.add(std::make_unique<F>(juce::ParameterID{"layers",1},"Tri-chorus blend",juce::NormalisableRange<float>(0.f,1.f,0.001f),0.f));
+    l.add(std::make_unique<F>(juce::ParameterID{"splitCents",1},"Varispeed split",juce::NormalisableRange<float>(0.f,12.f,0.01f),4.5f));
     return l;
 }
 ChorusProcessor::ChorusProcessor()
@@ -80,7 +93,68 @@ void ChorusProcessor::prepareToPlay(double sr,int)
 {
     fs=juce::jmax(8000.0,sr);
     for(auto& channel:voices) for(auto& voice:channel) voice.reset((int)(fs*0.85)+16);
-    for(int ch=0;ch<2;++ch) {dryDelay[(size_t)ch].assign((size_t)(fs*0.7)+16,0.f);dryWrite[(size_t)ch]=0;}
+    for(auto& line:studio) line.reset((int)(fs*0.08)+16);
+    reel={};
+    transport={0.,0.16,0.,1./3.,2./3.};
+    studioReady=false;
+    previousLine=-1;
+}
+
+void ChorusProcessor::renderStudio(juce::AudioBuffer<float>& buffer,int channels,float width,float mix,float gain)
+{
+    const std::array<float,6> target{parameters.getRawParameterValue("driftHz")->load(),
+        parameters.getRawParameterValue("driftCents")->load(),
+        parameters.getRawParameterValue("layers")->load(),width,mix,parameters.getRawParameterValue("splitCents")->load()};
+    if(!studioReady){studioControls=target;studioReady=true;}
+    const float smooth=1.f-std::exp(-1.f/(float)(0.05*fs));
+    constexpr double rates[]={1.,0.817,1.91,2.37,2.83};
+    constexpr double centreMs[]={15.,23.,8.5,12.5,18.5};
+    for(int i=0;i<buffer.getNumSamples();++i)
+    {
+        for(size_t j=0;j<target.size();++j)
+            studioControls[j]+=smooth*(target[j]-studioControls[j]);
+        const auto [hz,cents,blend,spread,amount,split]=studioControls;
+        // Playback ratio = 1 - d(delay)/dt. Integrate a bounded sinusoidal
+        // speed deviation, so the two takes never require a splice or reset.
+        const double speed=std::expm1(cents*std::log(2.)/1200.);
+        float taps[5];
+        for(size_t j=0;j<5;++j)
+        {
+            const double f=hz*rates[j];
+            const double excursion=speed*(j<2?1.:0.72)/(2.*pi*f);
+            const double drift=excursion*std::cos(2.*pi*transport[j])*(j==1?-1.:1.);
+            taps[j]=(float)(fs*(centreMs[j]*0.001+drift));
+            transport[j]+=f/fs;
+            transport[j]-=std::floor(transport[j]);
+        }
+        // Two overlapping heads per take. The inaudible head wraps at zero
+        // gain, keeping the speed ratio continuous on sustained chords.
+        const double span=0.036*fs;
+        float delayA[2],delayB[2],fade[2];
+        for(size_t j=0;j<2;++j){
+            const double a=reel[j],b=a<.5?a+.5:a-.5;
+            delayA[j]=taps[j]+(float)(span*a);
+            delayB[j]=taps[j]+(float)(span*b);
+            fade[j]=(float)(.5-.5*std::cos(2.*pi*a));
+            reel[j]-=std::expm1((j==0?split:-split)*std::log(2.)/1200.)/span;
+            reel[j]-=std::floor(reel[j]);
+        }
+        for(int ch=0;ch<channels;++ch)
+        {
+            auto& line=studio[(size_t)ch];
+            const float dry=buffer.getSample(ch,i);
+            const float side=channels==1?0.f:(ch==0?spread:-spread);
+            auto take=[&](size_t j){
+                return fade[j]*line.read(delayA[j])+(1.f-fade[j])*line.read(delayB[j]);
+            };
+            const float pair=(.5f+.45f*side)*take(0)+(.5f-.45f*side)*take(1);
+            const float trio=(.33f+.26f*side)*line.read(taps[2])+.34f*line.read(taps[3])
+                             +(.33f-.26f*side)*line.read(taps[4]);
+            line.push(dry);
+            const float wet=pair+blend*(trio-pair);
+            buffer.setSample(ch,i,gain*((1.f-amount)*dry+amount*wet));
+        }
+    }
 }
 void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&)
 {
@@ -95,7 +169,15 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
     
     const float drive=parameters.getRawParameterValue("drive")->load(); // DMM preamp gain only.
     const float gain=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("level")->load());
-    const int quality=(int)*parameters.getRawParameterValue("quality");
+    if(parameters.getRawParameterValue("studio")->load()>.5f)
+    {
+        previousLine=-1;
+        return renderStudio(buffer,channels,width,mix,gain);
+    }
+    studioReady=false;
+    // Keep the short studio history current when switching banks.
+    for(int ch=0;ch<channels;++ch)
+        for(int i=0;i<buffer.getNumSamples();++i) studio[(size_t)ch].push(buffer.getSample(ch,i));
     const int mode=juce::jlimit(0,3,(int)*parameters.getRawParameterValue("mode"));
     const bool stereoMonoChorus=parameters.getRawParameterValue("monoStereo")->load()>.5f;
     const bool flanger=model>=8;
@@ -106,6 +188,12 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
     const float dmmShortDelay=parameters.getRawParameterValue("dmmShortDelay")->load();
     const bool dmmVibrato=parameters.getRawParameterValue("dmmMode")->load()>.5f;
     const bool dmmShort=parameters.getRawParameterValue("dmmEngine")->load()<0.5f;
+    const int lineId=model==1&&dmmShort?11:model==10&&mode>=2?12:model;
+    if(previousLine!=lineId)
+    {
+        for(auto& channel:voices) for(auto& voice:channel) voice.clearHistory();
+        previousLine=lineId;
+    }
     const float dmmFeedback=parameters.getRawParameterValue("dmmFeedback")->load();
     const float flangeManual=parameters.getRawParameterValue("flangeManual")->load();
     const float flangeFeedback=parameters.getRawParameterValue("flangeFeedback")->load();
@@ -123,7 +211,7 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
             {
                 auto& s=voices[(size_t)ch][(size_t)v];
                 const double phaseOffset=(model==3||model>=5||model==2)?(double)v/(double)voicesUsed:(model==4&&v==1?0.5:0.0);
-                // CE-1/CE-2: original mono uses the same LFO on both channels;
+                // Linked modulation uses the same LFO on both channels;
                 // optional stereo puts the right channel 180 degrees out of phase.
                 const double stereoOffset=(model<=1||(flanger&&model!=10))
                     ? ((stereoMonoChorus && ch==1)?0.5:0.0)
@@ -134,12 +222,12 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                 const float triangle=(float)(2.0/pi*std::asin(std::sin(2.0*pi*phase)));
                 // DMM switch changes LFO timing, not the oscillator waveform.
                 const float lfo=(model==0||model==1||model==7)?triangle:(model==2?(0.75f*sine+0.25f*triangle):sine);
-                const float jitter=(model>=4)?0.035f*std::sin((float)(phase*2.0*pi*7.13)):0.0f;
+                const float jitter=(model>=4)?0.035f*std::sin((float)((s.jitterPhase+phaseOffset+stereoOffset)*2.0*pi)):0.0f;
                 // Dimension modes select fixed modulation patterns, not a user sweep.
                 const float dimensionDepth[]={0.32f,0.48f,0.62f,0.76f};
                 const float modeDepth[]={0.55f,0.78f,1.0f,1.0f};
                 const float effectiveDepth=model==2?dimensionDepth[mode]:(model>=4&&model<=6?modeDepth[juce::jmin(mode,2)]:depth);
-                const float effectiveRate=rate;
+
                 // The three digital mode banks select different tap arrangements.
                 const float digitalModeDelay=model==4?(mode==0?0.0f:(mode==1?4.f:9.f))
                     :(model==5?(mode==0?0.f:(mode==1?3.f:6.f))
@@ -263,11 +351,14 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                     s.clockPhase-=ticks;
                     for(int tick=0;tick<ticks;++tick)
                     {
-                        const float stored=s.bbd[(size_t)s.bbdWrite];
+                        // A shorter BBD can be selected without resetting the audio thread.
+                        if(s.bbdWrite>=cells) s.bbdWrite=0;
+                        const float stored=s.bbdValid<cells?0.f:s.bbd[(size_t)s.bbdWrite];
+                        if(s.bbdValid<cells)++s.bbdValid;
                         // Bounded charge transfer, with a small per-stage loss.
                         // Clock-edge sampling, finite charge-transfer efficiency and
                         // a small amount of signal-dependent transfer error.
-                        const float previous=s.bbd[(size_t)s.bbdWrite];
+                        const float previous=stored;
                         const float efficiency=flanger?0.9992f:(model==1?(dmmShort?0.9988f:0.9997f):(model==7?0.9993f:0.9995f));
                         const float fraction=juce::jlimit(0.f,1.f,1.f-(float)((ticks-1-tick+s.clockPhase)*fs/clockHz));
                         const float sampled=s.bbdCharge+(input-s.bbdCharge)*fraction;
@@ -338,11 +429,12 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                 // Different digital architectures: Midiverb uses two complementary
                 // moving taps; SPX90 and SPX990 use multiple decorrelated
                 // taps with different weighting and modulation distributions.
-                const float weight=model==3?(v==1?.34f:(v==0?(ch==0?.56f:.10f):(ch==1?.56f:.10f))):flanger?1.f:(model==4?(v==0?.58f:.42f)
+                // Equal weighting cancels Dimension stereo when the two LFOs swap sides.
+                const float weight=model==2?(v==0?.75f:.25f):model==3?(v==1?.34f:(v==0?(ch==0?.56f:.10f):(ch==1?.56f:.10f))):flanger?1.f:(model==4?(v==0?.58f:.42f)
                     :(model==5?(v%2==0?1.12f:.88f)/6.f
                     :(model==6?(v%3==0?1.18f:.91f)/6.f:1.f/(float)voicesUsed)));
                 wet+=delayed*weight;
-                // High-quality mode updates phase twice per sample (same net rate) for LFO numerical consistency.
+
                 const double modeRate=model>=4?(mode==0?0.78:(mode==1?1.0:1.25)):1.0;
                 // Original DMM switch changes oscillator timing; Rate provides a
                 // user-adjustable trim around the chorus/vibrato ranges.
@@ -357,14 +449,19 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                 const double flangerRate=model==8?0.0625*std::pow(160.0,juce::jlimit(0.0,1.0,((double)rate-0.05)/5.95))
                     :(model==9?juce::jmap((double)rate,0.05,6.0,0.05,12.0)
                     :juce::jmap((double)rate,0.05,6.0,0.1,10.0));
-                const double step=(model==3?rate*(v==0?.72:v==1?.91:1.13):flanger?flangerRate:(model==0?ce2Rate:(model==1?dmmLfoHz:(model==2?dimensionRate:(model==7?junoRate:(model==5||model==6?yamahaRate:(double)(effectiveRate*rates[model]*modeRate)))))))/fs;
-                if(quality!=0) {s.phase+=step*0.5; s.phase-=std::floor(s.phase); s.phase+=step*0.5;}
-                else s.phase+=step;
+                const double step=(model==3?rate*(v==0?.72:v==1?.91:1.13):flanger?flangerRate:(model==0?ce2Rate:(model==1?dmmLfoHz:(model==2?dimensionRate:(model==7?junoRate:(model==5||model==6?yamahaRate:(double)(rate*rates[model]*modeRate)))))))/fs;
+                if(model>=4 && model<=6)
+                {
+                    // Fractional jitter frequency needs its own continuous phase.
+                    s.jitterPhase+=7.13*step;
+                    s.jitterPhase-=std::floor(s.jitterPhase);
+                }
+                s.phase+=step;
                 s.phase-=std::floor(s.phase);
             }
-            // CE-1/CE-2 retain their dry path; Dimension-like and symphonic architectures use decorrelated wet voices.
+
             const float wetGain=model==8||model==9?1.f:flanger?0.75f:(model>=5&&model<=6)?0.85f:(model==2?0.72f:1.0f);
-            // Vibrato suppresses the dry signal; chorus retains dry/wet
+            // Chorus retains dry/wet
             // mixing. A DMM's chorus/vibrato switch selects LFO character,
             // rather than necessarily selecting a 100%-wet vibrato output.
             // Always blend with the un-delayed input; no dry-path latency compensation.
@@ -384,3 +481,4 @@ void ChorusProcessor::setStateInformation(const void* data,int size)
     if(auto xml=getXmlFromBinary(data,size)) parameters.replaceState(juce::ValueTree::fromXml(*xml));
 }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new ChorusProcessor();}
+
