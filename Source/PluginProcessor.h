@@ -3,11 +3,11 @@
 #include <array>
 #include <vector>
 
-class ChorusProcessor final : public juce::AudioProcessor
+class ChorusProcessor final : public juce::AudioProcessor, private juce::Timer
 {
 public:
     ChorusProcessor();
-    ~ChorusProcessor() override = default;
+    ~ChorusProcessor() override { stopTimer(); }
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -41,7 +41,7 @@ private:
         double digitalPhase=0.0;
         float digitalHeld=0.0f;
         float heldBbd=0.0f, previousBbd=0.0f;
-        float bbdCharge=0.0f;
+        float bbdCharge=0.0f, bbdInput=0.f, adcPrevious=0.f, dither=0.f, returnEnv=0.f;
         int write = 0, valid=0, bbdValid=0;
         void clearHistory();
         double phase = 0.0, jitterPhase = 0.0;
@@ -55,13 +55,18 @@ private:
         void reset(int size);
     };
     std::array<std::array<Voice, 6>, 2> voices;
-    // Two independent histories, shared transport and five fractional read heads.
+    // The host compensates the centre tap when the studio bank is active.
     std::array<Voice,2> studio;
-    std::array<double,5> transport{};
-    std::array<double,2> reel{};
-    std::array<float,6> studioControls{};
+    struct Transport {
+        double phase=0., randomPhase=0., from=0., to=0.;
+        uint32_t seed=1;
+    };
+    std::array<Transport,2> reels{};
+    std::array<double,5> studioControls{};
     bool studioReady=false;
-    int previousLine=-1;
+    int previousLine=-1, centre=0;
+    std::atomic<int> requestedLatency{0};
+    void timerCallback() override;
     void renderStudio(juce::AudioBuffer<float>&, int channels, float width, float mix, float gain);
     double fs = 48000.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChorusProcessor)

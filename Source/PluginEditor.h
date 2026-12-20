@@ -17,9 +17,9 @@ private:
     juce::ComboBox model;
     std::array<juce::ComboBox,4> options;
     std::array<juce::String,4> optionIds, captions;
-    std::array<juce::Slider,15> knobs;
-    std::array<juce::String,15> names;
-    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,15> links;
+    std::array<juce::Slider,13> knobs;
+    std::array<juce::String,13> names;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,13> links;
     int active=-1, lastMode=-1, lastEngine=-1, count=0;
     int value(const juce::String&) const;
     void set(const juce::String&,int);

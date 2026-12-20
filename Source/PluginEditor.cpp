@@ -3,11 +3,9 @@ namespace {
 const juce::Colour ink(0xff101b26), panel(0xff192b39), paper(0xfff3eedf),
                    teal(0xff60e4cf), amber(0xffffb379), muted(0xffa6bccc);
 const char* ids[]={"rate","depth","drive","dmmFeedback","dmmDelay","dmmShortDelay",
-                   "flangeManual","flangeFeedback","driftHz","driftCents","layers",
-                   "splitCents","width","mix","level"};
+                   "flangeManual","flangeFeedback","speedOffset","randomDepth","width","mix","level"};
 const char* titles[]={"RATE","DEPTH","PREAMP","FEEDBACK","DELAY","DELAY",
-                     "MANUAL","RESONANCE","DRIFT RATE","DRIFT","TRI BLEND",
-                     "SPLIT","WIDTH","MIX","OUTPUT"};
+                     "MANUAL","RESONANCE","SPEED +/-","RANDOM DEPTH","WIDTH","MIX","OUTPUT"};
 }
 
 void ChorusEditor::Style::drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,
@@ -68,12 +66,12 @@ ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processo
         k.setTextBoxStyle(juce::Slider::TextBoxBelow,false,88,22);
         k.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
         k.setColour(juce::Slider::textBoxTextColourId,paper);
-        k.setColour(juce::Slider::rotarySliderFillColourId,i>=13?amber:teal);
+        k.setColour(juce::Slider::rotarySliderFillColourId,i>=11?amber:teal);
         links[i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,ids[i],k);
-        const bool percent=i==1||i==2||i==3||i==6||i==10||i==12||i==13;
-        const juce::String unit=percent?" %":i==14?" dB":i==4||i==5?" ms":i==8?" Hz":i==9||i==11?" ct":"";
+        const bool percent=i==1||i==2||i==3||i==6||i==9||i==10||i==11;
+        const juce::String unit=percent?" %":i==12?" dB":i==4||i==5?" ms":i==8?" %":"";
         k.textFromValueFunction=[unit,percent](double v){
-            return juce::String(percent?v*100.:v,percent?1:unit==" Hz"?3:2)+unit;
+            return juce::String(percent?v*100.:v,percent?1:unit==" %"?3:2)+unit;
         };
         k.valueFromTextFunction=[percent](const juce::String& t){return t.getDoubleValue()/(percent?100.:1.);};
         k.updateText();
@@ -139,17 +137,18 @@ void ChorusEditor::rebuild()
     if(m<=1||(flange&&!(fixed&&m==9)))choice("WET ROUTING","monoStereo",m==10?juce::StringArray{"In phase","Invert right"}:juce::StringArray{"Linked","Opposite LFO"});
 
     names[6]=m==9?"RANGE":"MANUAL";
+    names[11]=m==11?"SIDES":"MIX";
     for(auto& k:knobs)k.setVisible(false);
     auto show=[this](int i){knobs[i].setVisible(true);};
-    if(m==11){show(11);show(8);show(9);show(10);}
+    if(m==11){show(8);show(9);}
     else{
         if(!fixed&&m!=2&&m!=7)show(0);
         if(!fixed&&m!=2&&m!=7&&!digital&&m!=9)show(1);
         if(m==1){show(2);show(3);show(lastEngine?4:5);}
         if(flange){show(6);show(7);}
     }
-    if(m==2||digital||m==11)show(12);
-    show(13);show(14);
+    if(m==2||digital||m==11)show(10);
+    show(11);show(12);
     resized();repaint();
 }
 void ChorusEditor::resized()
@@ -160,7 +159,7 @@ void ChorusEditor::resized()
     for(auto& k:knobs)if(k.isVisible())++n;
     const int step=juce::jmin(150,840/juce::jmax(1,n));
     int x=(getWidth()-step*n)/2;
-    constexpr int order[]={0,1,2,3,4,5,6,7,11,9,8,10,12,13,14};
+    constexpr int order[]={0,1,2,3,4,5,6,7,8,9,10,11,12};
     for(int i:order)if(knobs[i].isVisible()){knobs[i].setBounds(x,219,step,119);x+=step;}
 }
 void ChorusEditor::paint(juce::Graphics& g)
@@ -175,12 +174,12 @@ void ChorusEditor::paint(juce::Graphics& g)
     g.setColour(panel);g.fillRoundedRectangle(20,91,856,88,11);
     for(int i=0;i<count;++i)label(captions[i],muted,12,39+i*208,101,198,26);
     if(count==0){
-        label(active==11?"VARISPEED    /    TWO TAKES + THREE VOICES":"TRI-CHORUS    /    THREE VOICES",teal,15,42,102,770,30);
-        label(active==11?"Split detunes the takes in opposite directions. Add drift for movement or blend in the trio.":"Three offset sweeps spread across the stereo field.",paper,15,42,133,810,30);
+        label(active==11?"VARISPEED    /    THREE TAPS":"TRI-CHORUS    /    THREE VOICES",teal,15,42,102,770,30);
+        label(active==11?"Early left, centre reference, late right. Sides blends the outer taps with the centre.":"Three offset sweeps spread across the stereo field.",paper,15,42,133,810,30);
     }
     for(size_t i=0;i<knobs.size();++i)if(knobs[i].isVisible())
-        label(names[i],i>=13?amber:muted,12,knobs[i].getX(),194,knobs[i].getWidth(),24,true);
+        label(names[i],i>=11?amber:muted,12,knobs[i].getX(),194,knobs[i].getWidth(),24,true);
     g.setColour(panel);g.fillRect(30,357,836,2);
     label(active==11?"STUDIO    /    VARISPEED":active>=8?"PEDAL    /    FLANGER":active>=4&&active<=6?"RACK    /    DIGITAL":"ANALOG    /    BBD",teal,12,31,366,500,32);
-    label("0.2.0",muted,13,816,366,55,32);
+    label("0.2.1",muted,13,816,366,55,32);
 }
