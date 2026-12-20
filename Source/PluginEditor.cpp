@@ -183,5 +183,5 @@ void ChorusEditor::paint(juce::Graphics& g)
         label(names[i],(i==11||i==12)?amber:muted,12,knobs[i].getX(),194,knobs[i].getWidth(),24,true);
     g.setColour(panel);g.fillRect(30,357,836,2);
     label(active==11?"STUDIO    /    VARISPEED":active>=8?"PEDAL    /    FLANGER":active>=4&&active<=6?"RACK    /    DIGITAL":"ANALOG    /    BBD",teal,12,31,366,500,32);
-    label("0.2.3",muted,13,816,366,55,32);
+    label("0.2.4",muted,13,816,366,55,32);
 }

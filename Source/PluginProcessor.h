@@ -39,7 +39,7 @@ private:
         int bbdWrite=0;
         double clockPhase=0.0;
         double digitalPhase=0.0;
-        float digitalHeld=0.0f;
+        float previousDigital=0.f,digitalHeld=0.0f;
         float heldBbd=0.0f, previousBbd=0.0f;
         float bbdCharge=0.0f, bbdInput=0.f, adcPrevious=0.f, dither=0.f, returnEnv=0.f;
         int write = 0, valid=0, bbdValid=0;
@@ -70,6 +70,8 @@ private:
     void timerCallback() override;
     bool studioReady=false;
     int previousLine=-1;
+    std::array<float,11> controls{}, destination{}, slope{};
+    std::array<int,11> remaining{};
     void renderStudio(juce::AudioBuffer<float>&, int channels, float width, float mix, float gain);
     double fs = 48000.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChorusProcessor)

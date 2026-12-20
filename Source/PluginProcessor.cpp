@@ -26,7 +26,7 @@ void ChorusProcessor::Voice::clearHistory()
 {
     // Invalidate old packets without clearing or resizing buffers in processBlock.
     valid=bbdValid=0;
-    bbdWrite=0; clockPhase=0.0; digitalPhase=0.0; digitalHeld=0.0f; heldBbd=previousBbd=bbdCharge=bbdInput=0.0f;
+    bbdWrite=0; clockPhase=0.0; digitalPhase=0.0; previousDigital=digitalHeld=0.0f; heldBbd=previousBbd=bbdCharge=bbdInput=0.0f;
     adcPrevious=dither=returnEnv=0.f;
     write=0; phase=jitterPhase=0.0; dc=dcIn=tone=comp=pre=preDcIn=preDc=env=antiAlias=deEmphasis=adcLow=dacLow=feedbackSample=feedbackLow=flPre1=flPre2=flPost1=flPost2=flHpIn=flHpOut=0.0f; rng=0x91e10da5u;
 }
@@ -196,18 +196,18 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
     const int channels=juce::jmin(buffer.getNumChannels(),2);
     if(channels<=0 || voices[0][0].delay.empty()) return;
     const int model=juce::jlimit(0,10,(int)*parameters.getRawParameterValue("model"));
-    const float rate=parameters.getRawParameterValue("rate")->load();
-    const float depth=*parameters.getRawParameterValue("depth");
-    const float mix=*parameters.getRawParameterValue("mix");
-    const float width=*parameters.getRawParameterValue("width");
+    const float targetRate=parameters.getRawParameterValue("rate")->load();
+    const float targetDepth=*parameters.getRawParameterValue("depth");
+    const float targetMix=*parameters.getRawParameterValue("mix");
+    const float targetWidth=*parameters.getRawParameterValue("width");
     
-    const float drive=parameters.getRawParameterValue("drive")->load(); // DMM preamp gain only.
-    const float gain=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("level")->load());
+    const float targetDrive=parameters.getRawParameterValue("drive")->load(); // DMM preamp gain only.
+    const float targetGain=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("level")->load());
     const bool studioSelected=parameters.getRawParameterValue("studio")->load()>.5f;
     if(studioSelected)
     {
         previousLine=-1;
-        return renderStudio(buffer,channels,width,mix,gain);
+        return renderStudio(buffer,channels,targetWidth,targetMix,targetGain);
     }
     studioReady=false;
     // Keep the short studio history current when switching banks.
@@ -219,25 +219,43 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
     const bool ceMod=*parameters.getRawParameterValue("ceDepthMod")>.5f, bfMod=*parameters.getRawParameterValue("bfDepthMod")>.5f, polyFilter=*parameters.getRawParameterValue("polySweepFilter")>.5f;
     const int voicesUsed=(model==7||flanger)?1:(model==3?3:(model>=5?6:(model==2?2:(model==4?2:1))));
     const int junoMode=juce::jlimit(0,2,(int)parameters.getRawParameterValue("junoMode")->load());
-    const float dmmDelay=parameters.getRawParameterValue("dmmDelay")->load();
-    const float dmmShortDelay=parameters.getRawParameterValue("dmmShortDelay")->load();
+    const float targetDmmDelay=parameters.getRawParameterValue("dmmDelay")->load();
+    const float targetDmmShortDelay=parameters.getRawParameterValue("dmmShortDelay")->load();
     const bool dmmVibrato=parameters.getRawParameterValue("dmmMode")->load()>.5f;
     const bool dmmShort=parameters.getRawParameterValue("dmmEngine")->load()<0.5f;
     const int lineId=model==1&&dmmShort?11:model==10&&mode>=2?12:model;
-    if(previousLine!=lineId)
+    const bool changed=previousLine!=lineId;
+    if(changed)
     {
         for(auto& channel:voices) for(auto& voice:channel) voice.clearHistory();
         previousLine=lineId;
     }
-    const float dmmFeedback=parameters.getRawParameterValue("dmmFeedback")->load();
-    const float flangeManual=parameters.getRawParameterValue("flangeManual")->load();
-    const float flangeFeedback=parameters.getRawParameterValue("flangeFeedback")->load();
+    const float targetDmmFeedback=parameters.getRawParameterValue("dmmFeedback")->load();
+    const float targetFlangeManual=parameters.getRawParameterValue("flangeManual")->load();
+    const float targetFlangeFeedback=parameters.getRawParameterValue("flangeFeedback")->load();
     const float baseMs[]={512000.f/131000.f,260.0f,8.0f,11.0f,18.0f,21.0f,19.0f,7.5f};
     const float sweepMs[]={0.85f,2.2f,0.65f,3.5f,3.0f,4.0f,3.2f,1.1f};
     const float rates[]={0.55f,1.0f,0.45f,0.72f,0.48f,0.31f,0.34f,1.0f};
     const float bandwidth[]={6500.0f,4300.0f,6700.0f,8000.0f,5300.0f,10500.0f,14500.0f,7000.f};
+    // Preserve exact endpoints and carry ramps across host block boundaries.
+    const std::array<float,11> targets{targetRate,targetDepth,targetMix,targetWidth,targetDrive,targetGain,targetDmmDelay,targetDmmShortDelay,targetDmmFeedback,targetFlangeManual,targetFlangeFeedback};
+    const int ramp=(int)std::ceil(.010*fs);
+    for(size_t i=0;i<targets.size();++i)
+    {
+        if(changed){
+            controls[i]=destination[i]=targets[i];
+            remaining[i]=0;
+        }else if(targets[i]!=destination[i]){
+            destination[i]=targets[i];
+            slope[i]=(targets[i]-controls[i])/ramp;
+            remaining[i]=ramp;
+        }
+    }
     for(int sample=0;sample<buffer.getNumSamples();++sample)
     {
+        for(size_t i=0;i<controls.size();++i)
+            if(remaining[i]>0) controls[i]=--remaining[i]==0?destination[i]:controls[i]+slope[i];
+        const auto& [rate,depth,mix,width,drive,gain,dmmDelay,dmmShortDelay,dmmFeedback,flangeManual,flangeFeedback]=controls;
         for(int ch=0;ch<channels;++ch)
         {
             const float dry=buffer.getSample(ch,sample);
@@ -309,8 +327,7 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                         input=std::tanh(preGain*emphasized+.075f)-std::tanh(.075f);
                         input=highpass(input,s.preDcIn,s.preDc,18.f,fs);
                     } else input=model==0?emphasized:std::tanh(emphasized*1.08f);
-                    // Envelope-following compander approximation: compress
-                    // before BBD; expansion after delay uses same envelope.
+                    // Compress before the BBD. Expansion uses the return envelope.
                     const float envelope=onePole(std::abs(input),s.env,model==1?38.f:52.f,fs);
                     const float compGain=1.f/std::sqrt(1.f+4.f*envelope);
                     if(model!=0) input*=compGain;
@@ -325,7 +342,7 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                     const float adcHz=midiverb?6500.f:(model==5?12000.f:18000.f);
                     input=onePole(input,s.adcLow,adcHz,fs);
                     input=std::tanh(input*(midiverb?1.12f:1.035f));
-                    const float steps=midiverb?8192.f:(model==5?16384.f:32768.f); // approximate 13-bit MV-II quantisation
+                    const float steps=midiverb?8192.f:(model==5?16384.f:32768.f);
                     // Deterministic triangular dither avoids low-level
                     // quantisation dead zones without a shared random engine.
                     s.rng=s.rng*1664525u+1013904223u;
@@ -355,14 +372,15 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                     // BF-2 and Polychorus expose bipolar regeneration. Mistress
                     // Color runs from no feedback to positive feedback.
                     const float regen=model==9?.95f*(flangeFeedback+.9f)/1.8f:flangeFeedback;
-                    const float loop=input+regen*s.feedbackSample;
-                    input=model==8?juce::jlimit(-1.5f,1.5f,loop):std::tanh(loop);
                     if(model==9)
                     {
-                        // SAD1024-era Mistress treble pre-emphasis.
+                        // Emphasise the incoming guitar only. Recirculating
+                        // the treble boost on each repeat can drive loop gain above one.
                         const float low=onePole(input,s.pre,1500.f,fs);
                         input=low+1.7f*(input-low);
                     }
+                    const float loop=input+regen*s.feedbackSample;
+                    input=model==8?juce::jlimit(-1.5f,1.5f,loop):std::tanh(loop);
                 }
                 float delayed=0.f;
                 if(model<=3||model==7||flanger)
@@ -430,11 +448,12 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                     {
                         const float t=1.f-(float)((ticks-1-tick+s.digitalPhase)*fs/midiVerbProcessingHz);
                         const float edge=s.adcPrevious+t*(input-s.adcPrevious);
-                        s.digitalHeld=s.read(delaySamples);
+                        s.previousDigital=s.digitalHeld;
+                        s.digitalHeld=s.read(delaySamples-1.f);
                         s.push(std::round((edge+s.dither)*8192.f)/8192.f);
                     }
                     s.adcPrevious=input;
-                    delayed=s.digitalHeld;
+                    delayed=s.previousDigital+(s.digitalHeld-s.previousDigital)*(float)s.digitalPhase;
                 }
                 else
                 {
@@ -483,7 +502,7 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                 // moving taps; SPX90 and SPX990 use multiple decorrelated
                 // taps with different weighting and modulation distributions.
                 // Equal weighting cancels Dimension stereo when the two LFOs swap sides.
-                const float weight=model==2?(v==0?.75f:.25f):model==3?(v==1?.34f:
+                const float weight=model==2?(channels==1?.5f:(v==0?.75f:.25f)):model==3?(v==1?.34f:
                     .33f+(channels==1?0.f:((v==0)==(ch==0)?.23f:-.23f))):flanger?1.f:(model==4?(v==0?.58f:.42f)
                     :(model==5?(v%2==0?1.12f:.88f)/6.f
                     :(model==6?(v%3==0?1.18f:.91f)/6.f:1.f/(float)voicesUsed)));

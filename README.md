@@ -1,4 +1,4 @@
-# Analog Chorus Collection 0.2.3
+# Analog Chorus Collection 0.2.4
 
 JUCE 8.0.10, C++17, VST3 and standalone. The product name, plugin code and original parameter positions are unchanged.
 
@@ -28,6 +28,15 @@ The eleven existing models remain available. CE-2, Deluxe Memory Man, Dimension,
 - Width and sweep controls appear only where they affect processing. Rate on the collection is a model-dependent control value. Studio speed is in percent.
 - Dimension uses unequal tap weights to prevent full-width stereo collapsing to identical channels. Digital jitter runs continuously across LFO wraps. These changes can affect the sound of older sessions.
 - Switching delay architectures discards stale feedback and stored packets. Switch between takes to avoid cutting off the previous effect.
+
+## 0.2.4 listening trial
+
+- Continuous controls on all eleven collection models ramp to their targets over 10 ms. Discrete mode changes remain immediate. Varispeed is unchanged.
+- Electric Mistress applies treble emphasis to the incoming guitar before adding the feedback return, so Color no longer boosts treble on every pass.
+- MidiVerb interpolates successive converter samples with a one-tick timing correction. Dimension weights its two voices equally on a mono bus.
+- Polychorus Invert Right remains a polarity effect. With identical input channels the wet component cancels in mono. Use In Phase for mono compatibility.
+
+Compared with 0.2.3 in a standalone DSP harness at 44.1, 48 and 96 kHz. The test used 11 models and four control combinations per rate, including repeats of models with fewer modes. The median absolute sample step at abrupt mix changes fell from 0.1563 to 0.0280. With maximum Mistress Color, the worst RMS level during the final 250 ms of a two-second test fell from −4.6 to −114 dBFS after a 250 ms two-tone burst. At 48 kHz, a 5 kHz MidiVerb input produced 11.3 dB less energy relative to the main tone in the 18–19 kHz image band. These are synthetic tests. Hardware matching and DAW listening remain unverified.
 
 ## DSP changes in 0.2.1
 
