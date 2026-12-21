@@ -3,9 +3,9 @@ namespace {
 const juce::Colour ink(0xff101b26), panel(0xff192b39), paper(0xfff3eedf),
                    teal(0xff60e4cf), amber(0xffffb379), muted(0xffa6bccc);
 const char* ids[]={"rate","depth","drive","dmmFeedback","dmmDelay","dmmShortDelay",
-                   "flangeManual","flangeFeedback","studioRate","studioDepth","width","mix","level","varispeed"};
+                   "flangeManual","flangeFeedback","studioRate","studioDepth","width","mix","level","varispeed","dmmSeparation"};
 const char* titles[]={"RATE","DEPTH","PREAMP","FEEDBACK","DELAY","DELAY",
-                     "MANUAL","RESONANCE","RANDOM RATE","DEPTH","WIDTH","MIX","OUTPUT","VARISPEED"};
+                     "MANUAL","RESONANCE","RANDOM RATE","DEPTH","WIDTH","MIX","OUTPUT","VARISPEED","SEPARATION"};
 }
 
 void ChorusEditor::Style::drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,
@@ -129,11 +129,12 @@ void ChorusEditor::bindKnobs()
         links[i].reset();
         links[i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.parameters,stageId(ids[i]),k);
         const bool percent=i==1||i==2||i==3||i==6||i==10||i==11;
-        const juce::String unit=percent?" %":i==12?" dB":i==4||i==5||i==9?" ms":i==8?" Hz":i==13?" %":"";
+        const juce::String unit=percent?" %":i==12?" dB":i==4||i==5||i==9||i==14?" ms":i==8?" Hz":i==13?" %":"";
         k.textFromValueFunction=[unit,percent](double v){
             return juce::String(percent?v*100.:v,percent?1:unit==" Hz"||unit==" ms"?3:2)+unit;
         };
         k.valueFromTextFunction=[percent](const juce::String& t){return t.getDoubleValue()/(percent?100.:1.);};
+        if(i==14)k.setTooltip("DMM stereo separation per side. Left earlier, right later. Mono stays centred.");
         k.updateText();
     }
 }
@@ -227,7 +228,7 @@ void ChorusEditor::rebuild()
     else{
         if(!fixed&&m!=2&&m!=7)show(0);
         if(!fixed&&m!=2&&m!=7&&!digital&&m!=9)show(1);
-        if(m==1){show(2);show(3);show(lastEngine?4:5);}
+        if(m==1){show(2);show(3);show(lastEngine?4:5);show(14);}
         if(flange){show(6);show(7);}
     }
     if(m==2||digital||m==11)show(10);
@@ -248,7 +249,7 @@ void ChorusEditor::resized()
     for(auto& k:knobs)if(k.isVisible())++n;
     const int step=juce::jmin(150,840/juce::jmax(1,n));
     int x=(getWidth()-step*n)/2;
-    constexpr int order[]={0,1,2,3,4,5,6,7,13,8,9,10,11,12};
+    constexpr int order[]={0,1,2,3,4,5,14,6,7,13,8,9,10,11,12};
     for(int i:order)if(knobs[i].isVisible()){knobs[i].setBounds(x,219,step,119);x+=step;}
 }
 void ChorusEditor::paint(juce::Graphics& g)
@@ -283,5 +284,5 @@ void ChorusEditor::paint(juce::Graphics& g)
         }else label("Varispeed uses independent random motion.",muted,15,390,385,354,36);
     }else label("Single stage     /     Select Dual to run A into B",muted,15,31,380,820,36);
     label(active==11?"STUDIO    /    VARISPEED":active>=8?"PEDAL    /    FLANGER":active>=4&&active<=6?"RACK    /    DIGITAL":"ANALOG    /    BBD",teal,12,31,442,500,32);
-    label("0.3.0",muted,13,816,442,55,32);
+    label("0.3.1",muted,13,816,442,55,32);
 }

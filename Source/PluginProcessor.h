@@ -40,6 +40,7 @@ private:
             std::atomic<float>* monoStereo = nullptr;
             std::atomic<float>* mode = nullptr;
             std::atomic<float>* junoMode = nullptr;
+            std::atomic<float>* dmmSeparation = nullptr;
             std::atomic<float>* dmmDelay = nullptr;
             std::atomic<float>* dmmShortDelay = nullptr;
             std::atomic<float>* dmmMode = nullptr;
@@ -108,8 +109,8 @@ private:
         std::array<double,6> studioControls{};
         bool studioReady=false;
         int previousLine=-1;
-        std::array<float,11> controls{}, destination{}, slope{};
-        std::array<int,11> remaining{};
+        std::array<float,12> controls{}, destination{}, slope{};
+        std::array<int,12> remaining{};
         void renderStudio(juce::AudioBuffer<float>&, int channels, int begin, int end, float width, float mix, float gain);
         double fs = 48000.0;
     };

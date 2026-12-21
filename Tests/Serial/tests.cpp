@@ -92,4 +92,47 @@ int main(){
   assert(std::abs(std::remainder(full.b.voices[0][0].phase-full.a.voices[0][0].phase-deg/360.,1.))<1e-10);
  }
  printf("Five phase offsets and variable block sizes passed\n");
+ // Measure the base time directly from BBD clock ticks before the ring wraps.
+ int cases=0;
+ for(int hz:{44100,48000,96000})for(int engine:{0,1})
+ for(float centre:engine?std::array<float,3>{19.5f,22.f,40.f}:std::array<float,3>{5.f,10.f,35.f})
+ for(float spread:{0.f,1.25f,4.f})for(int channels:{1,2}){
+  New p;setup(p,1);setup(p,1,"b_");
+  auto& v=p.parameters.v;
+  v["chain"]=1;v["link"]=1;v["swapLfo"]=1;
+  for(std::string prefix:{"","b_"}){
+   v[prefix+"dmmEngine"]=engine;v[prefix+"depth"]=0;
+   v[prefix+(engine?"dmmDelay":"dmmShortDelay")]=centre;
+  }
+  v["dmmSeparation"]=spread;v["b_dmmSeparation"]=4.f-spread;
+  p.prepareToPlay(hz,16);run(p,signal(channels,16));
+  for(auto* slot:{&p.a,&p.b})for(int ch=0;ch<channels;++ch){
+   auto& voice=slot->voices[ch][0];
+   const double ms=(engine?4096.:1024.)*16000./(hz*(voice.bbdWrite+voice.clockPhase));
+   const float shift=slot==&p.a?spread:4.f-spread;
+   assert(std::abs(ms-(centre+(channels==1?0:ch?shift:-shift)))<.00001);
+  }
+  ++cases;
+ }
+ printf("DMM base timing passed %d cases in both slots\n",cases);
+ for(int m=0;m<12;++m){
+  New dry,wide;
+  for(auto* ptr:{&dry,&wide}){
+   setup(*ptr,m);ptr->parameters.v["dmmSeparation"]=ptr==&wide?4:0;
+   ptr->prepareToPlay(48000,128);
+  }
+  auto source=signal(m==1?1:2,4099);
+  assert(run(dry,source).z==run(wide,source).z);
+ }
+ for(int engine:{0,1}){
+  New p;setup(p,1);auto& v=p.parameters.v;
+  v["dmmEngine"]=engine;v["dmmDelay"]=22;v["dmmShortDelay"]=22;
+  v["depth"]=0;v["mix"]=1;v["dmmSeparation"]=4;p.prepareToPlay(48000,32);
+  Buffer impulse(2,4096);impulse.z[0][0]=impulse.z[1][0]=.2f;
+  auto out=run(p,impulse);
+  auto peak=[](const auto& c){return std::max_element(c.begin(),c.end(),[](float u,float w){return std::abs(u)<std::abs(w);})-c.begin();};
+  const auto gap=peak(out.z[1])-peak(out.z[0]);
+  printf("DMM engine %d impulse gap %ld samples at 48 kHz\n",engine,(long)gap);
+  assert(std::abs(gap-384)<=2);
+ }
 }

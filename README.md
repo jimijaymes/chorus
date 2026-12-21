@@ -1,4 +1,10 @@
-# Analog Chorus Collection 0.3.0
+# Analog Chorus Collection 0.3.1
+
+## DMM Stereo Separation
+
+Separation sets the offset per side from 0 to 4 ms in 0.01 ms steps. At a 22 ms delay with separation set to 4 ms, the left base is 18 ms and the right base is 26 ms. The normal modulation then runs around each base. Both DMM engines support it in either slot. Mono retains the centre time. Zero is the default, including for older sessions.
+
+At very short settings the advanced side can run its simulated BBD faster to reach the requested time. This can increase CPU use. The minimum short-line base is 1 ms.
 
 ## Single and Dual
 

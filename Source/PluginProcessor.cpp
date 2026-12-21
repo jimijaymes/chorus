@@ -87,6 +87,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChorusProcessor::createLayou
     l.add(std::make_unique<C>(juce::ParameterID{"link",1},"Modulation Sync",juce::StringArray{"Off","On - Follow A"},0));
     l.add(std::make_unique<F>(juce::ParameterID{"phaseOffset",1},"B phase (degrees)",juce::NormalisableRange<float>(0.f,360.f,1.f),0.f));
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"swapLfo",1},"B LFO Swap",false));
+    // Append both slots after the existing host parameter list.
+    for(const auto& prefix:{juce::String(),juce::String("b_")})
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"dmmSeparation",1},
+            (prefix.isEmpty()?juce::String():juce::String("B "))+"DMM Stereo Separation (ms per side)",
+            juce::NormalisableRange<float>(0.f,4.f,.01f),0.f));
     return l;
 }
 ChorusProcessor::ChorusProcessor()
@@ -107,6 +112,7 @@ void ChorusProcessor::Stage::bind(juce::AudioProcessorValueTreeState& tree,const
     params.monoStereo=tree.getRawParameterValue(prefix+"monoStereo");
     params.mode=tree.getRawParameterValue(prefix+"mode");
     params.junoMode=tree.getRawParameterValue(prefix+"junoMode");
+    params.dmmSeparation=tree.getRawParameterValue(prefix+"dmmSeparation");
     params.dmmDelay=tree.getRawParameterValue(prefix+"dmmDelay");
     params.dmmShortDelay=tree.getRawParameterValue(prefix+"dmmShortDelay");
     params.dmmMode=tree.getRawParameterValue(prefix+"dmmMode");
@@ -319,7 +325,7 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
     const float rates[]={0.55f,1.0f,0.45f,0.72f,0.48f,0.31f,0.34f,1.0f};
     const float bandwidth[]={6500.0f,4300.0f,6700.0f,8000.0f,5300.0f,10500.0f,14500.0f,7000.f};
     // Preserve exact endpoints and carry ramps across host block boundaries.
-    const std::array<float,11> targets{targetRate,targetDepth,targetMix,targetWidth,targetDrive,targetGain,targetDmmDelay,targetDmmShortDelay,targetDmmFeedback,targetFlangeManual,targetFlangeFeedback};
+    const std::array<float,12> targets{targetRate,targetDepth,targetMix,targetWidth,targetDrive,targetGain,targetDmmDelay,targetDmmShortDelay,targetDmmFeedback,targetFlangeManual,targetFlangeFeedback,params.dmmSeparation->load()};
     if(receive && (!wasLinked || changed))phaseShift=offset;
     wasLinked=receive!=nullptr;
     const int ramp=(int)std::ceil(.010*fs);
@@ -347,7 +353,7 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
             // Smooth automation along the shortest arc, including 359 -> 0 degrees.
             phaseShift+=std::remainder(offset-phaseShift,1.)/juce::jmax(1.,.005*fs);
         }
-        const auto& [rate,depth,mix,width,drive,gain,dmmDelay,dmmShortDelay,dmmFeedback,flangeManual,flangeFeedback]=controls;
+        const auto& [rate,depth,mix,width,drive,gain,dmmDelay,dmmShortDelay,dmmFeedback,flangeManual,flangeFeedback,dmmSeparation]=controls;
         for(int ch=0;ch<channels;++ch)
         {
             const float dry=buffer.getSample(ch,sample);
@@ -396,7 +402,10 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                 // Full mode retains 4096 effective BBD positions; short mode
                 // uses 1024 clocked positions and the same triangle-driven
                 // oscillator character, rather than a moving read pointer.
-                const float dmmBase=dmmShort?dmmShortDelay:dmmDelay;
+                // Offset the centre before applying the native DMM modulation.
+                const float dmmCentre=dmmShort?dmmShortDelay:dmmDelay;
+                const float shift=model==1 && channels==2 ? (ch==0?-dmmSeparation:dmmSeparation) : 0.f;
+                const float dmmBase=dmmCentre+shift;
                 const float dmmSweep=2.2f*depth; // Provisional maximum excursion; not measured from hardware. // LFO controls clock frequency; short mode uses a reduced-stage BBD.
                 const float spx990Lfo=model==6?(0.82f*sine+0.18f*polarity*static_cast<float>(std::sin(4.0*pi*phase))):lfo;
                 const float junoRate=junoMode==0?0.513f:(junoMode==1?0.863f:9.75f);
@@ -511,8 +520,14 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                     else if(model==0)
                         clockHz=131000.+(ceMod?56000.:28000.)*depth*triangle;
                     else
-                        clockHz=juce::jlimit(flanger?2500.:3000.,flanger?650000.:240000.,
+                    {
+                        // The original ceiling floors the short line at 4.27 ms.
+                        // Preserve its relative headroom only on the advanced DMM side.
+                        double ceiling=flanger?650000.:240000.;
+                        if(shift<0.f)ceiling*=dmmCentre/dmmBase;
+                        clockHz=juce::jlimit(flanger?2500.:3000.,ceiling,
                                               cells*1000./juce::jmax(.5f,dMs));
+                    }
                     s.clockPhase+=clockHz/fs;
                     // At extreme host rates, process every elapsed clock tick
                     // to avoid losing bucket transfers.
@@ -664,11 +679,12 @@ void ChorusProcessor::setStateInformation(const void* data,int size)
     if(auto xml=getXmlFromBinary(data,size)){
         auto state=juce::ValueTree::fromXml(*xml);
         if(!state.hasType(parameters.state.getType()))return;
-        // Older presets contain only A. Supply defaults even after editing a dual patch.
-        if(!state.getChildWithProperty("id","chain").isValid()){
+        // Restore missing controls at their defaults even after editing a newer preset.
+        if(!state.getChildWithProperty("id","dmmSeparation").isValid()
+           || !state.getChildWithProperty("id","b_dmmSeparation").isValid()){
             for(auto param:parameters.copyState()){
                 const auto id=param.getProperty("id").toString();
-                if(id.startsWith("b_")||id=="chain"||id=="link"||id=="phaseOffset"||id=="swapLfo"){
+                if(!state.getChildWithProperty("id",id).isValid()){
                     auto* p=parameters.getParameter(id);
                     auto child=param.createCopy();
                     child.setProperty("value",p->convertFrom0to1(p->getDefaultValue()),nullptr);
