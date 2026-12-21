@@ -12,7 +12,15 @@ private:
     struct Style final : juce::LookAndFeel_V4
     {
         void drawRotarySlider(juce::Graphics&, int,int,int,int,float,float,float,juce::Slider&) override;
+        void drawComboBox(juce::Graphics&,int,int,bool,int,int,int,int,juce::ComboBox&) override;
+        juce::Font getComboBoxFont(juce::ComboBox&) override;
+        void positionComboBoxText(juce::ComboBox&,juce::Label&) override;
+        void drawButtonBackground(juce::Graphics&,juce::Button&,const juce::Colour&,bool,bool) override;
+        juce::Font getTextButtonFont(juce::TextButton&,int) override;
     } style;
+    juce::TextButton prevModel{"<"}, nextModel{">"};
+    void browse(int);
+    juce::TooltipWindow hints{this,600};
     ChorusProcessor& processor;
     juce::ComboBox model, path, sync, swapLfo;
     juce::StringArray modelNames;

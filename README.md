@@ -1,4 +1,6 @@
-# Analog Chorus Collection 0.3.1
+# Analog Chorus Collection 0.4.0 preview
+
+This preview updates the editor only. Use the arrows beside the model display to browse the active slot. In Dual, select A or B to edit that stage. The segmented display shows the model number. The three printed waves are a bank graphic.
 
 ## DMM Stereo Separation
 
