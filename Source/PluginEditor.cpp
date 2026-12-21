@@ -34,14 +34,50 @@ ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processo
     style.setColour(juce::ComboBox::textColourId,paper);
     style.setColour(juce::ComboBox::arrowColourId,teal);
     setLookAndFeel(&style);
+    addAndMakeVisible(path);
+    path.addItem("Single",1);
+    path.addItem("Dual",2);
+    path.onChange=[this]{
+        if(path.getSelectedId())set("chain",path.getSelectedId()-1);
+        timerCallback();
+    };
+    addChildComponent(sync);
+    sync.addItem("Off",1);
+    sync.addItem("On  -  Follow A",2);
+    sync.onChange=[this]{
+        if(sync.getSelectedId())set("link",sync.getSelectedId()-1);
+        timerCallback();
+    };
+    for(auto* button:{&editA,&editB}){
+        addChildComponent(*button);
+        button->setColour(juce::TextButton::buttonColourId,panel);
+        button->setColour(juce::TextButton::buttonOnColourId,teal);
+        button->setColour(juce::TextButton::textColourOnId,ink);
+        button->setColour(juce::TextButton::textColourOffId,paper);
+    }
+    editA.onClick=[this]{selectStage(false);};
+    editB.onClick=[this]{selectStage(true);};
+    addChildComponent(swapLfo);
+    swapLfo.addItem("Off",1);
+    swapLfo.addItem("Invert B",2);
+    swapLfo.onChange=[this]{
+        if(swapLfo.getSelectedId())set("swapLfo",swapLfo.getSelectedId()-1);
+    };
+    addChildComponent(offset);
+    offset.setSliderStyle(juce::Slider::LinearHorizontal);
+    offset.setTextBoxStyle(juce::Slider::TextBoxRight,false,62,25);
+    offset.setColour(juce::Slider::trackColourId,teal);
+    offset.setColour(juce::Slider::thumbColourId,amber);
+    offsetLink=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,"phaseOffset",offset);
+    offset.setTextValueSuffix(" deg");
     addAndMakeVisible(model);
     model.addSectionHeading("STUDIO");
     model.addItem("Varispeed Ensemble",12);
     model.addSectionHeading("CHORUS");
-    auto labels=processor.parameters.getParameter("model")->getAllValueStrings();
-    for(int i=0;i<labels.size();++i){
+    modelNames=processor.parameters.getParameter("model")->getAllValueStrings();
+    for(int i=0;i<modelNames.size();++i){
         if(i==8) model.addSectionHeading("FLANGER");
-        model.addItem(labels[i],i+1);
+        model.addItem(modelNames[i],i+1);
     }
     model.onChange=[this]{
         int id=model.getSelectedId();
@@ -67,7 +103,31 @@ ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processo
         k.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
         k.setColour(juce::Slider::textBoxTextColourId,paper);
         k.setColour(juce::Slider::rotarySliderFillColourId,(i==11||i==12)?amber:teal);
-        links[i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,ids[i],k);
+    }
+    bindKnobs();
+    timerCallback();
+    setSize(896,484);
+    startTimerHz(24);
+}
+juce::String ChorusEditor::stageId(const juce::String& id) const
+{
+    if(id=="chain"||id=="link"||id=="swapLfo")return id;
+    return second?juce::String("b_")+id:id;
+}
+void ChorusEditor::selectStage(bool useB)
+{
+    if(second==useB)return;
+    second=useB;
+    active=-1;
+    bindKnobs();
+    timerCallback();
+}
+void ChorusEditor::bindKnobs()
+{
+    for(size_t i=0;i<std::size(ids);++i){
+        auto& k=knobs[i];
+        links[i].reset();
+        links[i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.parameters,stageId(ids[i]),k);
         const bool percent=i==1||i==2||i==3||i==6||i==10||i==11;
         const juce::String unit=percent?" %":i==12?" dB":i==4||i==5||i==9?" ms":i==8?" Hz":i==13?" %":"";
         k.textFromValueFunction=[unit,percent](double v){
@@ -76,18 +136,15 @@ ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processo
         k.valueFromTextFunction=[percent](const juce::String& t){return t.getDoubleValue()/(percent?100.:1.);};
         k.updateText();
     }
-    timerCallback();
-    setSize(896,408);
-    startTimerHz(24);
 }
 ChorusEditor::~ChorusEditor(){stopTimer();setLookAndFeel(nullptr);}
 int ChorusEditor::value(const juce::String& id) const
 {
-    return juce::roundToInt(processor.parameters.getRawParameterValue(id)->load());
+    return juce::roundToInt(processor.parameters.getRawParameterValue(stageId(id))->load());
 }
 void ChorusEditor::set(const juce::String& id,int v)
 {
-    auto* p=processor.parameters.getParameter(id);
+    auto* p=processor.parameters.getParameter(stageId(id));
     if(value(id)==v)return;
     p->beginChangeGesture();
     p->setValueNotifyingHost(p->convertTo0to1((float)v));
@@ -95,6 +152,31 @@ void ChorusEditor::set(const juce::String& id,int v)
 }
 void ChorusEditor::timerCallback()
 {
+    const bool wasDual=dual, wasSynced=synced, wasAvailable=canSync;
+    dual=value("chain")!=0;
+    if(!dual&&second){selectStage(false);return;}
+    auto raw=[this](const juce::String& id){return juce::roundToInt(processor.parameters.getRawParameterValue(id)->load());};
+    canSync=dual&&!raw("studio")&&!raw("b_studio");
+    synced=canSync&&value("link")!=0;
+    path.setSelectedId(dual?2:1,juce::dontSendNotification);
+    sync.setSelectedId(value("link")+1,juce::dontSendNotification);
+    swapLfo.setVisible(dual&&!raw("b_studio"));
+    swapLfo.setSelectedId(value("swapLfo")+1,juce::dontSendNotification);
+    sync.setVisible(canSync);
+    offset.setVisible(synced);
+    editA.setVisible(dual);
+    editB.setVisible(dual);
+    editA.setToggleState(!second,juce::dontSendNotification);
+    editB.setToggleState(second,juce::dontSendNotification);
+    if(dual){
+        auto name=[&](const juce::String& prefix){
+            const int id=raw(prefix+"studio")?12:raw(prefix+"model")+1;
+            return id==12?juce::String("Varispeed Ensemble"):modelNames[id-1];
+        };
+        editA.setButtonText("A   "+name(""));
+        editB.setButtonText("B   "+name("b_"));
+    }
+    if(dual!=wasDual||synced!=wasSynced||canSync!=wasAvailable)active=-1;
     int m=value("studio")?11:value("model"), mode=value("mode"),engine=value("dmmEngine");
     if(m!=active||mode!=lastMode||engine!=lastEngine){
         active=m;lastMode=mode;lastEngine=engine;
@@ -136,6 +218,8 @@ void ChorusEditor::rebuild()
     if(m==10&&!fixed)choice("SWEEP","polySweepFilter",{"Triangle","Sine"});
     if(m<=1||(flange&&!(fixed&&m==9)))choice("WET ROUTING","monoStereo",m==10?juce::StringArray{"In phase","Invert right"}:juce::StringArray{"Linked","Opposite LFO"});
 
+    knobs[0].setEnabled(!second||!synced);
+    names[0]=second&&synced?"RATE FROM A":"RATE";
     names[6]=m==9?"RANGE":"MANUAL";
     for(auto& k:knobs)k.setVisible(false);
     auto show=[this](int i){knobs[i].setVisible(true);};
@@ -152,6 +236,12 @@ void ChorusEditor::rebuild()
 }
 void ChorusEditor::resized()
 {
+    path.setBounds(393,27,146,40);
+    editA.setBounds(30,385,160,36);
+    editB.setBounds(214,385,160,36);
+    sync.setBounds(390,385,148,36);
+    swapLfo.setBounds(750,385,116,36);
+    offset.setBounds(546,385,192,36);
     model.setBounds(554,27,312,40);
     for(int i=0;i<count;++i)options[i].setBounds(38+i*208,130,196,32);
     int n=0;
@@ -182,6 +272,16 @@ void ChorusEditor::paint(juce::Graphics& g)
     for(size_t i=0;i<knobs.size();++i)if(knobs[i].isVisible())
         label(names[i],(i==11||i==12)?amber:muted,12,knobs[i].getX(),194,knobs[i].getWidth(),24,true);
     g.setColour(panel);g.fillRect(30,357,836,2);
-    label(active==11?"STUDIO    /    VARISPEED":active>=8?"PEDAL    /    FLANGER":active>=4&&active<=6?"RACK    /    DIGITAL":"ANALOG    /    BBD",teal,12,31,366,500,32);
-    label("0.2.4",muted,13,816,366,55,32);
+    if(dual){
+        label("EDIT STAGE",muted,12,31,361,170,23);
+        label(">",teal,17,192,385,20,36,true);
+        if(swapLfo.isVisible())label("LFO SWAP",muted,12,751,361,115,23);
+        if(canSync){
+            label("MODULATION SYNC",muted,12,390,361,148,23);
+            if(synced)label("B PHASE OFFSET",muted,12,552,361,182,23);
+            else label("Independent rates",muted,15,554,385,180,36);
+        }else label("Varispeed uses independent random motion.",muted,15,390,385,354,36);
+    }else label("Single stage     /     Select Dual to run A into B",muted,15,31,380,820,36);
+    label(active==11?"STUDIO    /    VARISPEED":active>=8?"PEDAL    /    FLANGER":active>=4&&active<=6?"RACK    /    DIGITAL":"ANALOG    /    BBD",teal,12,31,442,500,32);
+    label("0.3.0",muted,13,816,442,55,32);
 }

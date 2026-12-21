@@ -1,0 +1,95 @@
+#include "mock.h"
+#include "core.h"
+using Buffer=juce::AudioBuffer<float>;
+juce::MidiBuffer midi;
+template<class P> void setup(P& p,int m,std::string prefix="",float rate=1.4f){
+ auto& a=p.parameters.v;
+ a[prefix+"model"]=m==11?0:m;a[prefix+"studio"]=m==11;
+ a[prefix+"rate"]=rate;a[prefix+"mix"]=.65;a[prefix+"depth"]=.55;a[prefix+"width"]=.8;
+ a[prefix+"dmmDelay"]=22;a[prefix+"dmmShortDelay"]=10;a[prefix+"flangeManual"]=.5;
+ a[prefix+"studioRate"]=.25;a[prefix+"studioDepth"]=.35;
+ a[prefix+"monoStereo"]=1;
+}
+template<class P> Buffer run(P& p,Buffer x){p.processBlock(x,midi);for(auto &v:x.z)for(float a:v)assert(std::isfinite(a));return x;}
+Buffer signal(int ch,int n){Buffer x(ch,n);for(int c=0;c<ch;c++)for(int i=0;i<n;i++)x.z[c][i]=.15*sin(.026*i*(c+1))+.07*cos(.257*i);return x;}
+int main(){
+ int count=0;
+ for(int hz:{44100,48000,96000})for(int ch:{1,2})for(int m=0;m<=11;m++){
+  Old old; New p;setup(old,m);setup(p,m);setup(p,7,"b_");old.prepareToPlay(hz,32);p.prepareToPlay(hz,32);
+  auto x=signal(ch,8193);assert(run(old,x).z==run(p,x).z);count++;
+ }
+ printf("Single exact %d\n",count);count=0;
+ auto x=signal(2,4099);
+ for(int m=0;m<=11;m++)for(int n=0;n<=11;n++){
+  New p,q,r;setup(p,m);setup(p,n,"b_",3.2);setup(q,m);setup(r,n,"",3.2);
+  p.parameters.v["chain"]=1;
+  for(auto *ptr:{&p,&q,&r})ptr->prepareToPlay(48000,64);
+  assert(p.latency==288*((m==11)+(n==11)));
+  r.a.randomSeed=p.b.randomSeed;
+  assert(run(p,x).z==run(r,run(q,x)).z);count++;
+ }
+ printf("Independent pairs exact %d\n",count);count=0;
+ for(int m=0;m<=10;m++)for(int n=0;n<=10;n++){
+  New p,q;
+  for(auto *ptr:{&p,&q}){
+   setup(*ptr,m);setup(*ptr,n,"b_",ptr==&p?.06:5.9);
+   auto& a=ptr->parameters.v;a["chain"]=1;a["link"]=1;a["phaseOffset"]=90;
+   ptr->prepareToPlay(48000,32);
+  }
+  auto y=run(p,x);assert(y.z==run(q,x).z);
+  auto& v=p.b.voices[0][0];
+  assert(std::abs(std::remainder(v.phase-p.a.voices[0][0].phase-.25,1.))<1e-10);
+  auto before=v.phase;
+  p.parameters.v["link"]=0;run(p,signal(2,1));
+  assert(p.parameters.v["b_rate"]==.06f);
+  New native;setup(native,n,"",.06);native.prepareToPlay(48000,1);run(native,signal(2,1));
+  assert(std::abs(std::remainder(v.phase-before-native.a.voices[0][0].phase,1.))<1e-10);
+  count++;
+ }
+ printf("Sync offset and restore %d\n",count);
+ New p,q;for(auto* ptr:{&p,&q}){
+  setup(*ptr,0);setup(*ptr,3,"b_");ptr->parameters.v["chain"]=1;ptr->parameters.v["link"]=1;
+  ptr->prepareToPlay(48000,64);
+ }
+ auto left=x;std::fill(left.z[1].begin(),left.z[1].end(),0);
+ assert(run(p,left).z[1]==run(q,Buffer(2,4099)).z[1]);
+ printf("Stereo isolation passed\n");
+ for(int link:{0,1})for(int m=0;m<11;++m){
+  New normal,swapped;
+  for(auto* ptr:{&normal,&swapped}){
+   setup(*ptr,m);setup(*ptr,m,"b_");
+   ptr->parameters.v["chain"]=1;ptr->parameters.v["link"]=link;
+   ptr->parameters.v["mode"]=m==9?0:1;ptr->parameters.v["b_mode"]=m==9?0:1;
+   ptr->prepareToPlay(48000,32);
+  }
+  swapped.parameters.v["swapLfo"]=1;
+  auto y0=run(normal,x), y1=run(swapped,x);
+  if(y0.z==y1.z)fprintf(stderr,"no movement %d %d\n",m,link);assert(y0.z!=y1.z);
+  assert(swapped.a.polarity==1 && swapped.b.polarity==-1);
+  for(int i=0;i<2;i++)for(int j=0;j<6;j++){
+   auto& va=swapped.a.voices[i][j];auto& vb=swapped.b.voices[i][j];
+   assert(va.phase==vb.phase);
+   assert(va.phase==normal.a.voices[i][j].phase);
+  }
+  swapped.parameters.v["swapLfo"]=0;
+  run(swapped,signal(2,512));assert(swapped.b.polarity==1);
+ }
+ printf("LFO Swap passed on all 11 models with sync off and on\n");
+ for(int deg:{0,90,180,270,360}){
+  New full,chunked;
+  for(auto *ptr:{&full,&chunked}){
+   setup(*ptr,3);setup(*ptr,6,"b_");
+   ptr->parameters.v["chain"]=1;ptr->parameters.v["link"]=1;
+   ptr->parameters.v["phaseOffset"]=deg;ptr->prepareToPlay(48000,64);
+  }
+  auto whole=run(full,x);
+  for(int i=0;i<x.getNumSamples();i+=97){
+   int n=std::min(97,x.getNumSamples()-i);Buffer part(2,n);
+   for(int c=0;c<2;++c)std::copy_n(x.z[c].begin()+i,n,part.z[c].begin());
+   part=run(chunked,part);
+   for(int c=0;c<2;++c)assert(std::equal(part.z[c].begin(),part.z[c].end(),whole.z[c].begin()+i));
+  }
+  assert(std::abs(std::remainder(full.b.voices[0][0].phase-full.a.voices[0][0].phase-deg/360.,1.))<1e-10);
+ }
+ printf("Five phase offsets and variable block sizes passed\n");
+}

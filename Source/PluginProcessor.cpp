@@ -16,13 +16,13 @@ float highpass(float x,float& lastIn,float& lastOut,float hz,double sr)
     const float y=a*(lastOut+x-lastIn); lastIn=x; lastOut=y; return y;
 }
 }
-void ChorusProcessor::Voice::reset(int size)
+void ChorusProcessor::Stage::Voice::reset(int size)
 {
     delay.assign((size_t)size,0.0f);
     bbd.assign(4096,0.0f);
     clearHistory();
 }
-void ChorusProcessor::Voice::clearHistory()
+void ChorusProcessor::Stage::Voice::clearHistory()
 {
     // Invalidate old packets without clearing or resizing buffers in processBlock.
     valid=bbdValid=0;
@@ -30,7 +30,7 @@ void ChorusProcessor::Voice::clearHistory()
     adcPrevious=dither=returnEnv=0.f;
     write=0; phase=jitterPhase=0.0; dc=dcIn=tone=comp=pre=preDcIn=preDc=env=antiAlias=deEmphasis=adcLow=dacLow=feedbackSample=feedbackLow=flPre1=flPre2=flPost1=flPost2=flHpIn=flHpOut=0.0f; rng=0x91e10da5u;
 }
-float ChorusProcessor::Voice::read(float delaySamples) const
+float ChorusProcessor::Stage::Voice::read(float delaySamples) const
 {
     const int n=(int)delay.size();
     if(n<4 || !std::isfinite(delaySamples)) return 0.0f;
@@ -42,7 +42,7 @@ float ChorusProcessor::Voice::read(float delaySamples) const
     const float c0=b,c1=0.5f*(c-a),c2=a-2.5f*b+2.0f*c-0.5f*d,c3=0.5f*(d-a)+1.5f*(b-c);
     return ((c3*frac+c2)*frac+c1)*frac+c0;
 }
-void ChorusProcessor::Voice::push(float x)
+void ChorusProcessor::Stage::Voice::push(float x)
 {
     if(delay.empty()) return;
     if(valid<(int)delay.size()) ++valid;
@@ -52,43 +52,90 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChorusProcessor::createLayou
 {
     juce::AudioProcessorValueTreeState::ParameterLayout l;
     using F=juce::AudioParameterFloat; using C=juce::AudioParameterChoice;
-    l.add(std::make_unique<C>(juce::ParameterID{"model",1},"Model",juce::StringArray{"CE-2 BBD","Deluxe Memory Man BBD","Dimension-style","Tri-Chorus","Midiverb II Chorus","SPX90 Symphonic","SPX990 Symphonic","Juno-60 Chorus","Boss BF-2 Flanger","Deluxe Electric Mistress","EHX Polychorus"},0));
-    l.add(std::make_unique<C>(juce::ParameterID{"monoStereo",1},"Mono Chorus Output",juce::StringArray{"Original Mono","Stereo (Opposite LFO)"},0));
-    l.add(std::make_unique<C>(juce::ParameterID{"mode",1},"Algorithm Mode",juce::StringArray{"Mode 1","Mode 2","Mode 3","Mode 4"},0));
-    l.add(std::make_unique<C>(juce::ParameterID{"junoMode",1},"Juno Chorus",juce::StringArray{"I","II","I+II"},0));
-    l.add(std::make_unique<F>(juce::ParameterID{"dmmDelay",1},"DMM Delay Time",juce::NormalisableRange<float>(19.5f,40.f,0.5f),22.f));
-    l.add(std::make_unique<F>(juce::ParameterID{"dmmShortDelay",1},"DMM Short Delay Time",juce::NormalisableRange<float>(5.f,35.f,0.5f),10.f));
-    l.add(std::make_unique<C>(juce::ParameterID{"dmmMode",1},"DMM Modulation",juce::StringArray{"Chorus","Vibrato"},0));
-    l.add(std::make_unique<C>(juce::ParameterID{"dmmEngine",1},"DMM Engine",juce::StringArray{"Short Modulation","Clocked BBD"},0));
-    l.add(std::make_unique<F>(juce::ParameterID{"dmmFeedback",1},"DMM Feedback",juce::NormalisableRange<float>(0.f,0.92f,0.01f),0.0f));
-    l.add(std::make_unique<C>(juce::ParameterID{"quality",1},"Quality",juce::StringArray{"Normal","High"},0));
-    l.add(std::make_unique<F>(juce::ParameterID{"rate",1},"Rate",juce::NormalisableRange<float>(0.05f,6.0f,0.001f,0.4f),0.8f));
-    l.add(std::make_unique<F>(juce::ParameterID{"depth",1},"Depth",juce::NormalisableRange<float>(0.0f,1.0f),0.55f));
-    l.add(std::make_unique<F>(juce::ParameterID{"mix",1},"Mix",juce::NormalisableRange<float>(0.0f,1.0f),0.5f));
-    l.add(std::make_unique<F>(juce::ParameterID{"width",1},"Width",juce::NormalisableRange<float>(0.0f,1.0f),0.8f));
-    l.add(std::make_unique<F>(juce::ParameterID{"tone",1},"Tone",juce::NormalisableRange<float>(0.0f,1.0f),0.5f));
-    l.add(std::make_unique<F>(juce::ParameterID{"drive",1},"Drive",juce::NormalisableRange<float>(0.0f,1.0f),0.15f));
-    l.add(std::make_unique<F>(juce::ParameterID{"flangeManual",1},"Flanger Manual / Tune",juce::NormalisableRange<float>(0.f,1.f),0.5f));
-    l.add(std::make_unique<F>(juce::ParameterID{"flangeFeedback",1},"Flanger Resonance / Color",juce::NormalisableRange<float>(-0.9f,0.9f),0.25f));
-    l.add(std::make_unique<F>(juce::ParameterID{"level",1},"Level",juce::NormalisableRange<float>(-18.0f,18.0f),0.0f));
-    l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"ceDepthMod",1},"CE-2 Depth Mod",false));
-    l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"bfDepthMod",1},"BF-2 Depth Mod",false));
-    l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"polySweepFilter",1},"Polychorus Sweep Filter",false));
-    // A separate bank preserves the 11 original normalized model automation positions.
-    l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"studio",1},"Studio bank",false));
-    l.add(std::make_unique<F>(juce::ParameterID{"studioRate",1},"Random rate (Hz)",juce::NormalisableRange<float>(.05f,2.f,.001f),.25f));
-    l.add(std::make_unique<F>(juce::ParameterID{"studioDepth",1},"Random depth (ms)",juce::NormalisableRange<float>(0.f,1.5f,.001f),.35f));
-    l.add(std::make_unique<F>(juce::ParameterID{"varispeed",1},"Varispeed (%)",juce::NormalisableRange<float>(0.f,12.f,.01f),0.f));
+    auto addStage=[&](const juce::String& prefix,const juce::String& label) {
+        l.add(std::make_unique<C>(juce::ParameterID{prefix+"model",1},label+"Model",juce::StringArray{"CE-2 BBD","Deluxe Memory Man BBD","Dimension-style","Tri-Chorus","Midiverb II Chorus","SPX90 Symphonic","SPX990 Symphonic","Juno-60 Chorus","Boss BF-2 Flanger","Deluxe Electric Mistress","EHX Polychorus"},0));
+        l.add(std::make_unique<C>(juce::ParameterID{prefix+"monoStereo",1},label+"Mono Chorus Output",juce::StringArray{"Original Mono","Stereo (Opposite LFO)"},0));
+        l.add(std::make_unique<C>(juce::ParameterID{prefix+"mode",1},label+"Algorithm Mode",juce::StringArray{"Mode 1","Mode 2","Mode 3","Mode 4"},0));
+        l.add(std::make_unique<C>(juce::ParameterID{prefix+"junoMode",1},label+"Juno Chorus",juce::StringArray{"I","II","I+II"},0));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"dmmDelay",1},label+"DMM Delay Time",juce::NormalisableRange<float>(19.5f,40.f,0.5f),22.f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"dmmShortDelay",1},label+"DMM Short Delay Time",juce::NormalisableRange<float>(5.f,35.f,0.5f),10.f));
+        l.add(std::make_unique<C>(juce::ParameterID{prefix+"dmmMode",1},label+"DMM Modulation",juce::StringArray{"Chorus","Vibrato"},0));
+        l.add(std::make_unique<C>(juce::ParameterID{prefix+"dmmEngine",1},label+"DMM Engine",juce::StringArray{"Short Modulation","Clocked BBD"},0));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"dmmFeedback",1},label+"DMM Feedback",juce::NormalisableRange<float>(0.f,0.92f,0.01f),0.0f));
+        l.add(std::make_unique<C>(juce::ParameterID{prefix+"quality",1},label+"Quality",juce::StringArray{"Normal","High"},0));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"rate",1},label+"Rate",juce::NormalisableRange<float>(0.05f,6.0f,0.001f,0.4f),0.8f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"depth",1},label+"Depth",juce::NormalisableRange<float>(0.0f,1.0f),0.55f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"mix",1},label+"Mix",juce::NormalisableRange<float>(0.0f,1.0f),0.5f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"width",1},label+"Width",juce::NormalisableRange<float>(0.0f,1.0f),0.8f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"tone",1},label+"Tone",juce::NormalisableRange<float>(0.0f,1.0f),0.5f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"drive",1},label+"Drive",juce::NormalisableRange<float>(0.0f,1.0f),0.15f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"flangeManual",1},label+"Flanger Manual / Tune",juce::NormalisableRange<float>(0.f,1.f),0.5f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"flangeFeedback",1},label+"Flanger Resonance / Color",juce::NormalisableRange<float>(-0.9f,0.9f),0.25f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"level",1},label+"Level",juce::NormalisableRange<float>(-18.0f,18.0f),0.0f));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{prefix+"ceDepthMod",1},label+"CE-2 Depth Mod",false));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{prefix+"bfDepthMod",1},label+"BF-2 Depth Mod",false));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{prefix+"polySweepFilter",1},label+"Polychorus Sweep Filter",false));
+        // A separate bank preserves the 11 original normalized model automation positions.
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{prefix+"studio",1},label+"Studio bank",false));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"studioRate",1},label+"Random rate (Hz)",juce::NormalisableRange<float>(.05f,2.f,.001f),.25f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"studioDepth",1},label+"Random depth (ms)",juce::NormalisableRange<float>(0.f,1.5f,.001f),.35f));
+        l.add(std::make_unique<F>(juce::ParameterID{prefix+"varispeed",1},label+"Varispeed (%)",juce::NormalisableRange<float>(0.f,12.f,.01f),0.f));
+    };
+    addStage("", "");
+    addStage("b_", "B ");
+    l.add(std::make_unique<C>(juce::ParameterID{"chain",1},"Signal path",juce::StringArray{"Single","Dual"},0));
+    l.add(std::make_unique<C>(juce::ParameterID{"link",1},"Modulation Sync",juce::StringArray{"Off","On - Follow A"},0));
+    l.add(std::make_unique<F>(juce::ParameterID{"phaseOffset",1},"B phase (degrees)",juce::NormalisableRange<float>(0.f,360.f,1.f),0.f));
+    l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"swapLfo",1},"B LFO Swap",false));
     return l;
 }
 ChorusProcessor::ChorusProcessor()
 : AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),
-  parameters(*this,nullptr,"CHORUS",createLayout()) { startTimerHz(30); }
+  parameters(*this,nullptr,"CHORUS",createLayout())
+{
+    a.bind(parameters,"");
+    b.bind(parameters,"b_");
+    dual=parameters.getRawParameterValue("chain");
+    linked=parameters.getRawParameterValue("link");
+    offsetDegrees=parameters.getRawParameterValue("phaseOffset");
+    swapLfo=parameters.getRawParameterValue("swapLfo");
+    startTimerHz(30);
+}
+void ChorusProcessor::Stage::bind(juce::AudioProcessorValueTreeState& tree,const juce::String& prefix)
+{
+    params.model=tree.getRawParameterValue(prefix+"model");
+    params.monoStereo=tree.getRawParameterValue(prefix+"monoStereo");
+    params.mode=tree.getRawParameterValue(prefix+"mode");
+    params.junoMode=tree.getRawParameterValue(prefix+"junoMode");
+    params.dmmDelay=tree.getRawParameterValue(prefix+"dmmDelay");
+    params.dmmShortDelay=tree.getRawParameterValue(prefix+"dmmShortDelay");
+    params.dmmMode=tree.getRawParameterValue(prefix+"dmmMode");
+    params.dmmEngine=tree.getRawParameterValue(prefix+"dmmEngine");
+    params.dmmFeedback=tree.getRawParameterValue(prefix+"dmmFeedback");
+    params.rate=tree.getRawParameterValue(prefix+"rate");
+    params.depth=tree.getRawParameterValue(prefix+"depth");
+    params.mix=tree.getRawParameterValue(prefix+"mix");
+    params.width=tree.getRawParameterValue(prefix+"width");
+    params.drive=tree.getRawParameterValue(prefix+"drive");
+    params.flangeManual=tree.getRawParameterValue(prefix+"flangeManual");
+    params.flangeFeedback=tree.getRawParameterValue(prefix+"flangeFeedback");
+    params.level=tree.getRawParameterValue(prefix+"level");
+    params.ceDepthMod=tree.getRawParameterValue(prefix+"ceDepthMod");
+    params.bfDepthMod=tree.getRawParameterValue(prefix+"bfDepthMod");
+    params.polySweepFilter=tree.getRawParameterValue(prefix+"polySweepFilter");
+    params.studio=tree.getRawParameterValue(prefix+"studio");
+    params.studioRate=tree.getRawParameterValue(prefix+"studioRate");
+    params.studioDepth=tree.getRawParameterValue(prefix+"studioDepth");
+    params.varispeed=tree.getRawParameterValue(prefix+"varispeed");
+}
+int ChorusProcessor::currentLatency() const
+{
+    const int heads=int(a.params.studio->load()>.5f)+int(dual->load()>.5f && b.params.studio->load()>.5f);
+    return heads*centreSamples.load();
+}
 void ChorusProcessor::timerCallback()
 {
-    // Host notifications stay off the audio thread, even with the editor closed.
-    const bool aligned=parameters.getRawParameterValue("studio")->load()>.5f;
-    const int latency=aligned?centreSamples.load():0;
+    const int latency=currentLatency();
     if(getLatencySamples()!=latency)setLatencySamples(latency);
 }
 bool ChorusProcessor::isBusesLayoutSupported(const BusesLayout& l) const
@@ -98,18 +145,30 @@ bool ChorusProcessor::isBusesLayoutSupported(const BusesLayout& l) const
 }
 void ChorusProcessor::prepareToPlay(double sr,int)
 {
-    fs=juce::jmax(8000.0,sr);
+    sr=juce::jmax(8000.,sr);
+    a.prepare(sr,0x614ec3u);
+    b.prepare(sr,0x91ad37u);
+    wasDual=false;
+    centreSamples=(int)std::round(.006*sr);
+    setLatencySamples(currentLatency());
+}
+void ChorusProcessor::Stage::prepare(double sr,uint32_t seed)
+{
+    fs=sr;
+    randomSeed=seed;
     for(auto& channel:voices) for(auto& voice:channel) voice.reset((int)(fs*0.85)+16);
     for(auto& line:studio) line.reset((int)(fs*0.08)+16);
-    centreSamples=(int)std::round(.006*fs);
-    const bool aligned=parameters.getRawParameterValue("studio")->load()>.5f;
-    setLatencySamples(aligned?centreSamples.load():0);
     transport.travel.resize((size_t)(.016*fs)+8);
-    studioReady=false;
-    previousLine=-1;
+    resetHistory();
+}
+void ChorusProcessor::Stage::resetHistory()
+{
+    for(auto& line:studio) line.clearHistory();
+    studioReady=wasLinked=false;
+    previousLine=-1; // The next model selection also invalidates every BBD packet.
 }
 
-void ChorusProcessor::Transport::reset(double gap,uint32_t initialSeed)
+void ChorusProcessor::Stage::Transport::reset(double gap,uint32_t initialSeed)
 {
     seed=initialSeed;
     velocity=rateScale=phase=1.;
@@ -120,7 +179,7 @@ void ChorusProcessor::Transport::reset(double gap,uint32_t initialSeed)
     std::fill_n(travel.begin(),intervals,1.);
 }
 
-double ChorusProcessor::Transport::step(double gap,double command,double depth,double increment,double inertia)
+double ChorusProcessor::Stage::Transport::step(double gap,double command,double depth,double increment,double inertia)
 {
     // Smooth, irregular changes to motor speed, with no periodic return to zero.
     if(phase>=1.)
@@ -154,21 +213,21 @@ double ChorusProcessor::Transport::step(double gap,double command,double depth,d
     return lag;
 }
 
-void ChorusProcessor::renderStudio(juce::AudioBuffer<float>& buffer,int channels,float width,float mix,float gain)
+void ChorusProcessor::Stage::renderStudio(juce::AudioBuffer<float>& buffer,int channels,int begin,int end,float width,float mix,float gain)
 {
     const double gap=.006*fs;
     const double inertia=1.-std::exp(-1./(.072*fs));
-    const std::array<double,6> target{parameters.getRawParameterValue("studioRate")->load(),
-        parameters.getRawParameterValue("studioDepth")->load(),width,mix,gain,
-        parameters.getRawParameterValue("varispeed")->load()*.01};
+    const std::array<double,6> target{params.studioRate->load(),
+        params.studioDepth->load(),width,mix,gain,
+        params.varispeed->load()*.01};
     if(!studioReady)
     {
         studioControls=target;
-        transport.reset(gap,0x614ec3u);
+        transport.reset(gap,randomSeed);
         studioReady=true;
     }
     const double smoothing=1.-std::exp(-1./(.025*fs));
-    for(int i=0;i<buffer.getNumSamples();++i)
+    for(int i=begin;i<end;++i)
     {
         for(size_t j=0;j<target.size();++j)
             studioControls[j]+=smoothing*(target[j]-studioControls[j]);
@@ -193,36 +252,58 @@ void ChorusProcessor::renderStudio(juce::AudioBuffer<float>& buffer,int channels
 void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    if(buffer.getNumChannels()==0 || a.voices[0][0].delay.empty())return;
+    const bool both=dual->load()>.5f;
+    if(both&&!wasDual)b.resetHistory();
+    wasDual=both;
+    const bool studioA=a.params.studio->load()>.5f, studioB=b.params.studio->load()>.5f;
+    const bool sync=both && !studioA && !studioB && linked->load()>.5f;
+    const bool swap=swapLfo->load()>.5f;
+    const double offset=offsetDegrees->load()/360.;
+    // Fixed scratch storage also handles offline blocks larger than prepareToPlay's hint.
+    const int stride=sync?(int)clockFrames.size():buffer.getNumSamples();
+    for(int start=0;start<buffer.getNumSamples();start+=stride){
+        const int end=juce::jmin(start+stride,buffer.getNumSamples());
+        auto* clock=sync?clockFrames.data():nullptr;
+        a.process(buffer,start,end,studioA,clock,nullptr,0.,false);
+        if(both)b.process(buffer,start,end,studioB,nullptr,clock,offset,swap);
+    }
+    for(int ch=2;ch<buffer.getNumChannels();++ch)buffer.clear(ch,0,buffer.getNumSamples());
+}
+void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,int end,bool studioSelected,
+                                     PhaseFrame* send,const PhaseFrame* receive,double offset,bool invert)
+{
     const int channels=juce::jmin(buffer.getNumChannels(),2);
     if(channels<=0 || voices[0][0].delay.empty()) return;
-    const int model=juce::jlimit(0,10,(int)*parameters.getRawParameterValue("model"));
-    const float targetRate=parameters.getRawParameterValue("rate")->load();
-    const float targetDepth=*parameters.getRawParameterValue("depth");
-    const float targetMix=*parameters.getRawParameterValue("mix");
-    const float targetWidth=*parameters.getRawParameterValue("width");
-    
-    const float targetDrive=parameters.getRawParameterValue("drive")->load(); // DMM preamp gain only.
-    const float targetGain=juce::Decibels::decibelsToGain(parameters.getRawParameterValue("level")->load());
-    const bool studioSelected=parameters.getRawParameterValue("studio")->load()>.5f;
+    const int model=juce::jlimit(0,10,(int)*params.model);
+    const float targetRate=params.rate->load();
+    const float targetDepth=*params.depth;
+    const float targetMix=*params.mix;
+    const float targetWidth=*params.width;
+
+    const float targetDrive=params.drive->load(); // DMM preamp gain only.
+    const float targetGain=juce::Decibels::decibelsToGain(params.level->load());
+
     if(studioSelected)
     {
         previousLine=-1;
-        return renderStudio(buffer,channels,targetWidth,targetMix,targetGain);
+        wasLinked=false;
+        return renderStudio(buffer,channels,begin,end,targetWidth,targetMix,targetGain);
     }
     studioReady=false;
     // Keep the short studio history current when switching banks.
     for(int ch=0;ch<channels;++ch)
-        for(int i=0;i<buffer.getNumSamples();++i) studio[(size_t)ch].push(buffer.getSample(ch,i));
-    const int mode=juce::jlimit(0,3,(int)*parameters.getRawParameterValue("mode"));
-    const bool stereoMonoChorus=parameters.getRawParameterValue("monoStereo")->load()>.5f;
+        for(int i=begin;i<end;++i) studio[(size_t)ch].push(buffer.getSample(ch,i));
+    const int mode=juce::jlimit(0,3,(int)*params.mode);
+    const bool stereoMonoChorus=params.monoStereo->load()>.5f;
     const bool flanger=model>=8;
-    const bool ceMod=*parameters.getRawParameterValue("ceDepthMod")>.5f, bfMod=*parameters.getRawParameterValue("bfDepthMod")>.5f, polyFilter=*parameters.getRawParameterValue("polySweepFilter")>.5f;
+    const bool ceMod=*params.ceDepthMod>.5f, bfMod=*params.bfDepthMod>.5f, polyFilter=*params.polySweepFilter>.5f;
     const int voicesUsed=(model==7||flanger)?1:(model==3?3:(model>=5?6:(model==2?2:(model==4?2:1))));
-    const int junoMode=juce::jlimit(0,2,(int)parameters.getRawParameterValue("junoMode")->load());
-    const float targetDmmDelay=parameters.getRawParameterValue("dmmDelay")->load();
-    const float targetDmmShortDelay=parameters.getRawParameterValue("dmmShortDelay")->load();
-    const bool dmmVibrato=parameters.getRawParameterValue("dmmMode")->load()>.5f;
-    const bool dmmShort=parameters.getRawParameterValue("dmmEngine")->load()<0.5f;
+    const int junoMode=juce::jlimit(0,2,(int)params.junoMode->load());
+    const float targetDmmDelay=params.dmmDelay->load();
+    const float targetDmmShortDelay=params.dmmShortDelay->load();
+    const bool dmmVibrato=params.dmmMode->load()>.5f;
+    const bool dmmShort=params.dmmEngine->load()<0.5f;
     const int lineId=model==1&&dmmShort?11:model==10&&mode>=2?12:model;
     const bool changed=previousLine!=lineId;
     if(changed)
@@ -230,16 +311,20 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
         for(auto& channel:voices) for(auto& voice:channel) voice.clearHistory();
         previousLine=lineId;
     }
-    const float targetDmmFeedback=parameters.getRawParameterValue("dmmFeedback")->load();
-    const float targetFlangeManual=parameters.getRawParameterValue("flangeManual")->load();
-    const float targetFlangeFeedback=parameters.getRawParameterValue("flangeFeedback")->load();
+    const float targetDmmFeedback=params.dmmFeedback->load();
+    const float targetFlangeManual=params.flangeManual->load();
+    const float targetFlangeFeedback=params.flangeFeedback->load();
     const float baseMs[]={512000.f/131000.f,260.0f,8.0f,11.0f,18.0f,21.0f,19.0f,7.5f};
     const float sweepMs[]={0.85f,2.2f,0.65f,3.5f,3.0f,4.0f,3.2f,1.1f};
     const float rates[]={0.55f,1.0f,0.45f,0.72f,0.48f,0.31f,0.34f,1.0f};
     const float bandwidth[]={6500.0f,4300.0f,6700.0f,8000.0f,5300.0f,10500.0f,14500.0f,7000.f};
     // Preserve exact endpoints and carry ramps across host block boundaries.
     const std::array<float,11> targets{targetRate,targetDepth,targetMix,targetWidth,targetDrive,targetGain,targetDmmDelay,targetDmmShortDelay,targetDmmFeedback,targetFlangeManual,targetFlangeFeedback};
+    if(receive && (!wasLinked || changed))phaseShift=offset;
+    wasLinked=receive!=nullptr;
     const int ramp=(int)std::ceil(.010*fs);
+    const float sign=invert?-1.f:1.f;
+    if(changed)polarity=sign;
     for(size_t i=0;i<targets.size();++i)
     {
         if(changed){
@@ -251,10 +336,17 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
             remaining[i]=ramp;
         }
     }
-    for(int sample=0;sample<buffer.getNumSamples();++sample)
+    for(int sample=begin;sample<end;++sample)
     {
         for(size_t i=0;i<controls.size();++i)
             if(remaining[i]>0) controls[i]=--remaining[i]==0?destination[i]:controls[i]+slope[i];
+        // Invert only the modulation, including asymmetric waveform components.
+        // Ramp once per sample so every voice and both channels move together.
+        if(polarity!=sign)polarity+=clampf(sign-polarity,-2.f/ramp,2.f/ramp);
+        if(receive){
+            // Smooth automation along the shortest arc, including 359 -> 0 degrees.
+            phaseShift+=std::remainder(offset-phaseShift,1.)/juce::jmax(1.,.005*fs);
+        }
         const auto& [rate,depth,mix,width,drive,gain,dmmDelay,dmmShortDelay,dmmFeedback,flangeManual,flangeFeedback]=controls;
         for(int ch=0;ch<channels;++ch)
         {
@@ -263,6 +355,22 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
             for(int v=0;v<voicesUsed;++v)
             {
                 auto& s=voices[(size_t)ch][(size_t)v];
+                // Tap before the model's own stereo and voice offsets. Matching
+                // ensembles follow corresponding LFO phases. Other pairs follow A's first voice.
+                const size_t index=(size_t)(sample-begin);
+                if(send && ch==0){
+                    send[index].model=model;
+                    send[index].phase[(size_t)v]=s.phase;
+                    send[index].jitter[(size_t)v]=s.jitterPhase;
+                }
+                if(receive){
+                    const auto& frame=receive[index];
+                    const size_t source=frame.model==model?(size_t)v:0;
+                    s.phase=frame.phase[source]+phaseShift;
+                    s.phase-=std::floor(s.phase);
+                    s.jitterPhase=frame.jitter[source]+phaseShift;
+                    s.jitterPhase-=std::floor(s.jitterPhase);
+                }
                 const double phaseOffset=(model==3||model>=5||model==2)?(double)v/(double)voicesUsed:(model==4&&v==1?0.5:0.0);
                 // Linked modulation uses the same LFO on both channels;
                 // optional stereo puts the right channel 180 degrees out of phase.
@@ -271,11 +379,11 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                     : (model==7?(junoMode==2?0.0:(ch==1?0.5:0.0)):((ch==1)?width*(model==2?0.5:0.25):0.0));
                 // Separate phase accumulators per voice/channel allow independent architecture and stable stereo offsets.
                 const double phase=s.phase+phaseOffset+((model==3||model==10)?0.0:stereoOffset);
-                const float sine=(float)std::sin(2.0*pi*phase);
-                const float triangle=(float)(1.-4.*std::abs(phase-.25-std::floor(phase+.25)));
+                const float sine=polarity*(float)std::sin(2.0*pi*phase);
+                const float triangle=polarity*(float)(1.-4.*std::abs(phase-.25-std::floor(phase+.25)));
                 // DMM switch changes LFO timing, not the oscillator waveform.
                 const float lfo=(model==0||model==1||model==7)?triangle:(model==2?(0.75f*sine+0.25f*triangle):sine);
-                const float jitter=(model>=4&&model<=6)?0.035f*std::sin((float)((s.jitterPhase+phaseOffset+stereoOffset)*2.0*pi)):0.0f;
+                const float jitter=(model>=4&&model<=6)?polarity*0.035f*std::sin((float)((s.jitterPhase+phaseOffset+stereoOffset)*2.0*pi)):0.0f;
                 // Dimension modes select fixed modulation patterns, not a user sweep.
                 const float dimensionDepth[]={0.32f,0.48f,0.62f,0.76f};
                 const float modeDepth[]={0.55f,0.78f,1.0f,1.0f};
@@ -290,7 +398,7 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                 // oscillator character, rather than a moving read pointer.
                 const float dmmBase=dmmShort?dmmShortDelay:dmmDelay;
                 const float dmmSweep=2.2f*depth; // Provisional maximum excursion; not measured from hardware. // LFO controls clock frequency; short mode uses a reduced-stage BBD.
-                const float spx990Lfo=model==6?(0.82f*sine+0.18f*static_cast<float>(std::sin(4.0*pi*phase))):lfo;
+                const float spx990Lfo=model==6?(0.82f*sine+0.18f*polarity*static_cast<float>(std::sin(4.0*pi*phase))):lfo;
                 const float junoRate=junoMode==0?0.513f:(junoMode==1?0.863f:9.75f);
                 const float junoSweep=junoMode==2?0.2f:1.845f; // measured half-range
                 // Range sets the sweep ceiling on the Mistress, or its parked delay in Matrix.
@@ -523,8 +631,10 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
                     :(model==9?juce::jmap((double)rate,0.05,6.0,0.05,12.0)
                     :juce::jmap((double)rate,0.05,6.0,0.1,10.0));
                 constexpr double ratios[]={.79,1.07,.94,1.21,.88,1.11};
-                const double step=(model==3?rate*(v==0?.72:v==1?.91:1.13):flanger?flangerRate:(model==0?ce2Rate:(model==1?dmmLfoHz:(model==2?dimensionRate:(model==7?junoRate:(model==5||model==6?yamahaRate*(model==6?ratios[v]:1.):(double)(rate*rates[model]*modeRate)))))))/fs;
-                if(model>=4 && model<=6)
+                const double nativeStep=(model==3?rate*(v==0?.72:v==1?.91:1.13):flanger?flangerRate:(model==0?ce2Rate:(model==1?dmmLfoHz:(model==2?dimensionRate:(model==7?junoRate:(model==5||model==6?yamahaRate*(model==6?ratios[v]:1.):(double)(rate*rates[model]*modeRate)))))))/fs;
+                if(send && ch==0)send[index].increment[(size_t)v]=nativeStep;
+                const double step=receive?receive[index].increment[receive[index].model==model?(size_t)v:0]:nativeStep;
+                if(send || (model>=4 && model<=6))
                 {
                     // Fractional jitter frequency needs its own continuous phase.
                     s.jitterPhase+=7.13*step;
@@ -543,7 +653,6 @@ void ChorusProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBu
             buffer.setSample(ch,sample,gain*(dryAmount*dry+mix*wet*wetGain*(model==10&&stereoMonoChorus&&ch==1?-1.f:1.f)));
         }
     }
-    for(int ch=channels;ch<buffer.getNumChannels();++ch) buffer.clear(ch,0,buffer.getNumSamples());
 }
 juce::AudioProcessorEditor* ChorusProcessor::createEditor(){return new ChorusEditor(*this);}
 void ChorusProcessor::getStateInformation(juce::MemoryBlock& data)
@@ -552,7 +661,22 @@ void ChorusProcessor::getStateInformation(juce::MemoryBlock& data)
 }
 void ChorusProcessor::setStateInformation(const void* data,int size)
 {
-    if(auto xml=getXmlFromBinary(data,size)) parameters.replaceState(juce::ValueTree::fromXml(*xml));
+    if(auto xml=getXmlFromBinary(data,size)){
+        auto state=juce::ValueTree::fromXml(*xml);
+        if(!state.hasType(parameters.state.getType()))return;
+        // Older presets contain only A. Supply defaults even after editing a dual patch.
+        if(!state.getChildWithProperty("id","chain").isValid()){
+            for(auto param:parameters.copyState()){
+                const auto id=param.getProperty("id").toString();
+                if(id.startsWith("b_")||id=="chain"||id=="link"||id=="phaseOffset"||id=="swapLfo"){
+                    auto* p=parameters.getParameter(id);
+                    auto child=param.createCopy();
+                    child.setProperty("value",p->convertFrom0to1(p->getDefaultValue()),nullptr);
+                    state.appendChild(child,nullptr);
+                }
+            }
+        }
+        parameters.replaceState(state);
+    }
 }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new ChorusProcessor();}
-

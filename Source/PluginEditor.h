@@ -14,7 +14,15 @@ private:
         void drawRotarySlider(juce::Graphics&, int,int,int,int,float,float,float,juce::Slider&) override;
     } style;
     ChorusProcessor& processor;
-    juce::ComboBox model;
+    juce::ComboBox model, path, sync, swapLfo;
+    juce::StringArray modelNames;
+    juce::TextButton editA, editB;
+    juce::Slider offset;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> offsetLink;
+    bool second=false, dual=false, canSync=false, synced=false;
+    juce::String stageId(const juce::String&) const;
+    void selectStage(bool);
+    void bindKnobs();
     std::array<juce::ComboBox,4> options;
     std::array<juce::String,4> optionIds, captions;
     std::array<juce::Slider,14> knobs;

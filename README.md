@@ -1,4 +1,19 @@
-# Analog Chorus Collection 0.2.4
+# Analog Chorus Collection 0.3.0
+
+## Single and Dual
+
+Single runs A alone and is the default for previous sessions. Dual feeds A's complete stereo output into B. Use the two model buttons to select the stage you want to edit. Each stage has its own controls, mix, level, feedback and audio history. Returning to Single keeps B's settings and clears its old delay audio before the next use.
+
+**Modulation Sync** defaults to Off. Each stage then uses its original rate, including fixed-rate programs. With sync On, A sets the modulation tempo. B still generates its own waveform with its own depth, stereo routing, delay parameters and audio clock. B's rate setting is retained and resumes when sync is switched off. This is internal sync between stages, independent of DAW tempo.
+
+B Phase Offset advances the second modulation cycle by 0–360 degrees. Try 90 degrees for a quarter-cycle lead or 180 for half a cycle. The offset is independent of stereo phase. Matching ensembles follow corresponding voices. Different models follow A's first modulation voice and retain B's tap spacing and phase pattern. Static filter modes remain static.
+
+**LFO Swap** inverts B's modulation after phase offset and stereo routing. For opposing sweeps, select the same model and settings in both slots, enable sync, set the phase offset to 0° and select Invert B. Swap works with sync off as well. It preserves the audio polarity and left/right routing. Unlike a 180° phase shift it also inverts even harmonics of complex LFO shapes. Switching polarity takes approximately 10 ms. Static filters have no sweep to invert.
+
+Varispeed Ensemble uses nonperiodic random motion and runs independently in either slot. Sync controls are hidden for these pairs. Each active Varispeed stage contributes its own 6 ms centre delay to host compensation. Choose the routing before starting playback.
+
+Run `bash Tests/Serial/run.sh` in a checkout with 0.2.4 history, Python 3 and a C++17 compiler. The harness extracts the processor DSP into a small buffer and parameter adapter. It tests Single against 0.2.4, all independent serial pairs, periodic sync and rate restoration, channel isolation, LFO Swap, offset and block boundaries. The editor, host automation and preset loading require a separate JUCE build.
+
 
 JUCE 8.0.10, C++17, VST3 and standalone. The product name, plugin code and original parameter positions are unchanged.
 
