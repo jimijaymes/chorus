@@ -11,8 +11,8 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
-        run: cmake --build build --config Release --target AnalogChorusCollection_VST3 --parallel 4
+        run: cmake --build build --config Release --target UltimateChorusCollection_VST3 --parallel 4
       - uses: actions/upload-artifact@v4
         with:
-          name: AnalogChorusCollection-Windows-VST3
-          path: build/AnalogChorusCollection_artefacts/Release/VST3/
+          name: UltimateChorusCollection-Windows-VST3
+          path: build/UltimateChorusCollection_artefacts/Release/VST3/

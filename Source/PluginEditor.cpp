@@ -1,30 +1,82 @@
 #include "PluginEditor.h"
+#include "Rack.h"
 namespace {
-const juce::Colour ink(0xff101b26), panel(0xff192b39), paper(0xfff3eedf),
-                   teal(0xff60e4cf), amber(0xffffb379), muted(0xffa6bccc);
+const juce::Colour ink(rack::well),panel(rack::face),paper(rack::milk),
+                   teal(rack::mint),amber(rack::gold);
+juce::Font font(float size,bool italic=false)
+{
+    return juce::Font(juce::FontOptions(size,italic?juce::Font::bold|juce::Font::italic:juce::Font::bold));
+}
+struct Paint {
+    juce::Graphics& g;
+    void box(float x,float y,float w,float h,float r,unsigned rgb){
+        g.setColour(juce::Colour(rgb));
+        if(r>0)g.fillRoundedRectangle(x,y,w,h,r);else g.fillRect(x,y,w,h);
+    }
+    void fade(float x,float y,float w,float h,float r,unsigned a,unsigned b){
+        g.setGradientFill(juce::ColourGradient(juce::Colour(a),x,y,juce::Colour(b),x,y+h,false));
+        if(r>0)g.fillRoundedRectangle(x,y,w,h,r);else g.fillRect(x,y,w,h);
+    }
+    void disc(float x,float y,float r,unsigned rgb){
+        g.setColour(juce::Colour(rgb));g.fillEllipse(x-r,y-r,r*2,r*2);
+    }
+    void line(float x,float y,float x2,float y2,float t,unsigned rgb){
+        g.setColour(juce::Colour(rgb));g.drawLine(x,y,x2,y2,t);
+    }
+    void text(const juce::String& str,int x,int y,int w,int h,float size,unsigned rgb,
+              bool centre=false,bool italic=false){
+        g.setColour(juce::Colour(rgb));g.setFont(font(size,italic));
+        g.drawFittedText(str,x,y,w,h,centre?juce::Justification::centred:juce::Justification::centredLeft,1);
+    }
+};
 const char* ids[]={"rate","depth","drive","dmmFeedback","dmmDelay","dmmShortDelay",
                    "flangeManual","flangeFeedback","studioRate","studioDepth","width","mix","level","varispeed","dmmSeparation"};
 const char* titles[]={"RATE","DEPTH","PREAMP","FEEDBACK","DELAY","DELAY",
                      "MANUAL","RESONANCE","RANDOM RATE","DEPTH","WIDTH","MIX","OUTPUT","VARISPEED","SEPARATION"};
 }
 
+
 void ChorusEditor::Style::drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,
                                           float pos,float start,float end,juce::Slider& slider)
 {
-    const auto c=juce::Rectangle<int>(x,y,w,h).toFloat().getCentre();
-    const float r=juce::jmin(w,h)*.43f, angle=start+pos*(end-start);
-    const auto accent=slider.findColour(juce::Slider::rotarySliderFillColourId);
-    auto arc=[&](float stop,juce::Colour colour){
-        juce::Path p;
-        p.addCentredArc(c.x,c.y,r,r,0,start,stop,true);
-        g.setColour(colour);
-        g.strokePath(p,juce::PathStrokeType(3.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-    };
-    arc(end,juce::Colour(0xff395262));
-    arc(angle,accent);
-    g.setColour(ink); g.fillEllipse(c.x-r+6,c.y-r+6,2*r-12,2*r-12);
-    g.setColour(paper);
-    g.drawLine({c.getPointOnCircumference(r*.38f,angle),c.getPointOnCircumference(r*.75f,angle)},3.f);
+    Paint c{g};
+    rack::dial(c,x+w*.5f,y+h*.5f,juce::jmin(47.f,juce::jmin(w,h)*.5f-16.f),
+               pos,start,end,slider.isEnabled()?slider.findColour(juce::Slider::rotarySliderFillColourId).getARGB():rack::silver);
+}
+juce::Font ChorusEditor::Style::getComboBoxFont(juce::ComboBox& b)
+{
+    return font(b.getComponentID()=="program"?23.f:16.f);
+}
+void ChorusEditor::Style::positionComboBoxText(juce::ComboBox& b,juce::Label& l)
+{
+    l.setFont(getComboBoxFont(b));
+    const int pad=b.getComponentID()=="program"?1:13;
+    l.setBounds(pad,0,b.getWidth()-pad-27,b.getHeight());
+}
+void ChorusEditor::Style::drawComboBox(juce::Graphics& g,int w,int h,bool down,
+                                      int,int,int,int,juce::ComboBox& b)
+{
+    Paint c{g};
+    const bool program=b.getComponentID()=="program";
+    const auto lit=down||b.isMouseOver(true)||b.hasKeyboardFocus(true);
+    if(!program){
+        c.box(0,0,w,h,4,lit?rack::mint:rack::dim);
+        c.box(1,1,w-2,h-2,3,rack::dark);
+        c.fade(2,2,w-4,h-5,2,0xff363946,0xff23232f);
+    }
+    c.line(w-20,h*.5f-2,w-15,h*.5f+3,2,rack::mint);
+    c.line(w-15,h*.5f+3,w-10,h*.5f-2,2,rack::mint);
+}
+juce::Font ChorusEditor::Style::getTextButtonFont(juce::TextButton&,int){return font(15.f);}
+void ChorusEditor::Style::drawButtonBackground(juce::Graphics& g,juce::Button& b,
+                                              const juce::Colour&,bool over,bool down)
+{
+    Paint c{g};
+    const int w=b.getWidth(),h=b.getHeight();
+    const bool on=b.getToggleState();
+    c.box(0,0,w,h,4,rack::dark);
+    c.fade(2,down?4:2,w-4,h-6,3,on?0xff91fff0:over?0xff525569:0xff424453,on?0xff40cdb8:0xff242530);
+    c.box(5,down?5:3,w-10,1,0,0x55ffffff);
 }
 
 ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processor(p)
@@ -34,6 +86,21 @@ ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processo
     style.setColour(juce::ComboBox::textColourId,paper);
     style.setColour(juce::ComboBox::arrowColourId,teal);
     setLookAndFeel(&style);
+    setOpaque(true);
+    style.setColour(juce::PopupMenu::backgroundColourId,ink);
+    style.setColour(juce::PopupMenu::textColourId,paper);
+    style.setColour(juce::PopupMenu::highlightedBackgroundColourId,teal);
+    style.setColour(juce::PopupMenu::highlightedTextColourId,ink);
+    model.setComponentID("program");
+    model.setColour(juce::ComboBox::textColourId,teal);
+    for(auto* button:{&prevModel,&nextModel}){
+        addAndMakeVisible(*button);
+        button->setColour(juce::TextButton::textColourOffId,paper);
+    }
+    prevModel.setTooltip("Previous model");
+    nextModel.setTooltip("Next model");
+    prevModel.onClick=[this]{browse(-1);};
+    nextModel.onClick=[this]{browse(1);};
     addAndMakeVisible(path);
     path.addItem("Single",1);
     path.addItem("Dual",2);
@@ -69,6 +136,7 @@ ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processo
     offset.setColour(juce::Slider::trackColourId,teal);
     offset.setColour(juce::Slider::thumbColourId,amber);
     offsetLink=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.parameters,"phaseOffset",offset);
+    offset.setColour(juce::Slider::textBoxTextColourId,teal);
     offset.setTextValueSuffix(" deg");
     addAndMakeVisible(model);
     model.addSectionHeading("STUDIO");
@@ -99,15 +167,21 @@ ChorusEditor::ChorusEditor(ChorusProcessor& p):AudioProcessorEditor(&p),processo
         names[i]=titles[i];
         addChildComponent(k);
         k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        k.setTextBoxStyle(juce::Slider::TextBoxBelow,false,88,22);
+        k.setTextBoxStyle(juce::Slider::TextBoxBelow,false,98,25);
         k.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
-        k.setColour(juce::Slider::textBoxTextColourId,paper);
+        k.setName(titles[i]);
+        k.setColour(juce::Slider::textBoxBackgroundColourId,ink);
+        k.setColour(juce::Slider::textBoxTextColourId,(i==11||i==12)?amber:teal);
         k.setColour(juce::Slider::rotarySliderFillColourId,(i==11||i==12)?amber:teal);
     }
     bindKnobs();
     timerCallback();
-    setSize(896,484);
+    setSize(1056,536);
     startTimerHz(24);
+}
+void ChorusEditor::browse(int delta)
+{
+    model.setSelectedId((active+delta+12)%12+1,juce::sendNotificationSync);
 }
 juce::String ChorusEditor::stageId(const juce::String& id) const
 {
@@ -161,17 +235,19 @@ void ChorusEditor::timerCallback()
     synced=canSync&&value("link")!=0;
     path.setSelectedId(dual?2:1,juce::dontSendNotification);
     sync.setSelectedId(value("link")+1,juce::dontSendNotification);
+    if(swapLfo.isVisible()!=(dual&&!raw("b_studio")))repaint();
     swapLfo.setVisible(dual&&!raw("b_studio"));
     swapLfo.setSelectedId(value("swapLfo")+1,juce::dontSendNotification);
     sync.setVisible(canSync);
     offset.setVisible(synced);
-    editA.setVisible(dual);
+    editA.setVisible(true);
     editB.setVisible(dual);
     editA.setToggleState(!second,juce::dontSendNotification);
     editB.setToggleState(second,juce::dontSendNotification);
-    if(dual){
+    {
         auto name=[&](const juce::String& prefix){
             const int id=raw(prefix+"studio")?12:raw(prefix+"model")+1;
+            if(id==2)return juce::String("Deluxe Memory Man");
             return id==12?juce::String("Varispeed Ensemble"):modelNames[id-1];
         };
         editA.setButtonText("A   "+name(""));
@@ -183,6 +259,13 @@ void ChorusEditor::timerCallback()
         active=m;lastMode=mode;lastEngine=engine;
         model.setSelectedId(m+1,juce::dontSendNotification);
         rebuild();
+    }
+    std::array<uint32_t,256> incoming{};
+    const int size=processor.readSweep(second,incoming);
+    if(size!=historyCount||incoming!=history){
+        history=incoming;
+        historyCount=size;
+        repaint(744,213,264,82);
     }
     for(int i=0;i<count;++i){
         auto& box=options[i];
@@ -237,52 +320,58 @@ void ChorusEditor::rebuild()
 }
 void ChorusEditor::resized()
 {
-    path.setBounds(393,27,146,40);
-    editA.setBounds(30,385,160,36);
-    editB.setBounds(214,385,160,36);
-    sync.setBounds(390,385,148,36);
-    swapLfo.setBounds(750,385,116,36);
-    offset.setBounds(546,385,192,36);
-    model.setBounds(554,27,312,40);
-    for(int i=0;i<count;++i)options[i].setBounds(38+i*208,130,196,32);
+    model.setBounds(443,41,283,37);
+    prevModel.setBounds(735,33,36,40);
+    nextModel.setBounds(775,33,36,40);
+    path.setBounds(848,43,154,39);
+    editA.setBounds(52,145,184,40);
+    editB.setBounds(265,145,184,40);
+    sync.setBounds(489,145,151,40);
+    swapLfo.setBounds(874,145,128,40);
+    offset.setBounds(651,145,210,40);
+    for(int i=0;i<count;++i)options[i].setBounds(52+i*226,246,211,38);
     int n=0;
     for(auto& k:knobs)if(k.isVisible())++n;
-    const int step=juce::jmin(150,840/juce::jmax(1,n));
+    const int step=juce::jmin(174,952/juce::jmax(1,n));
     int x=(getWidth()-step*n)/2;
     constexpr int order[]={0,1,2,3,4,5,14,6,7,13,8,9,10,11,12};
-    for(int i:order)if(knobs[i].isVisible()){knobs[i].setBounds(x,219,step,119);x+=step;}
+    for(int i:order)if(knobs[i].isVisible()){knobs[i].setBounds(x,334,step,140);x+=step;}
 }
+
 void ChorusEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(ink);
-    auto label=[&](juce::String t,juce::Colour c,float size,int x,int y,int w,int h,bool centre=false){
-        g.setColour(c);g.setFont(juce::Font(juce::FontOptions(size,juce::Font::bold)));
-        g.drawText(t,x,y,w,h,centre?juce::Justification::centred:juce::Justification::centredLeft);
+    Paint c{g};
+    rack::plate(c,active+1,second,dual,synced);
+    auto inactive=[&](int x,int w,const char* name){
+        c.box(x,146,w,37,3,rack::well);
+        c.text(name,x,146,w,37,14,rack::silver,true);
     };
-    label("JIMIJAYMES    /    MODULATION",teal,12,30,14,465,19);
-    label("Analog Chorus Collection",paper,29,29,34,500,38);
-    g.setColour(panel);g.fillRoundedRectangle(20,91,856,88,11);
-    for(int i=0;i<count;++i)label(captions[i],muted,12,39+i*208,101,198,26);
-    if(active==11){
-        label("VARISPEED    /    6 ms CENTRE",teal,15,42,104,810,29);
-        label("One random sweep moves left earlier and right later by the same amount.",paper,15,42,134,810,28);
-    }else if(count==0){
-        label("TRI-CHORUS    /    THREE VOICES",teal,15,42,102,770,30);
-        label("Three offset sweeps spread across the stereo field.",paper,15,42,133,810,30);
+    if(!dual)inactive(265,184,"OFF");
+    if(!canSync)inactive(489,151,dual?"RANDOM":"-");
+    if(!synced)inactive(654,207,dual&&canSync?"INDEPENDENT":"-");
+    if(!swapLfo.isVisible())inactive(874,128,"-");
+    for(int i=0;i<count;++i)c.text(captions[i],53+i*226,218,211,21,13,rack::silver);
+    if(active==11||active==3){
+        c.text(active==11?"VARISPEED   /   6 ms CENTRE":"TRI-CHORUS   /   THREE VOICES",
+               53,221,620,28,17,rack::mint);
+        c.text(active==11?"Random motion around a fixed centre tap":"Three offset sweeps across the stereo field",
+               53,249,620,30,16,rack::milk);
     }
+    c.box(745,214,261,80,5,rack::well);
+    c.text("TAP 1",754,217,49,20,12,rack::silver);
+    if(historyCount>0){
+        const auto latest=history[(size_t)historyCount-1];
+        c.text("L  "+juce::String((latest&65535u)*.001,2)+" ms",806,217,94,20,13,rack::mint);
+        c.text("R  "+juce::String((latest>>16)*.001,2)+" ms",904,217,96,20,13,rack::gold);
+    }
+    rack::sweep(c,history.data(),historyCount);
+    if(historyCount==0)c.text("WAITING FOR AUDIO",749,241,252,40,13,rack::silver,true);
+    if(g.getClipBounds().getBottom()<=301)return;
     for(size_t i=0;i<knobs.size();++i)if(knobs[i].isVisible())
-        label(names[i],(i==11||i==12)?amber:muted,12,knobs[i].getX(),194,knobs[i].getWidth(),24,true);
-    g.setColour(panel);g.fillRect(30,357,836,2);
-    if(dual){
-        label("EDIT STAGE",muted,12,31,361,170,23);
-        label(">",teal,17,192,385,20,36,true);
-        if(swapLfo.isVisible())label("LFO SWAP",muted,12,751,361,115,23);
-        if(canSync){
-            label("MODULATION SYNC",muted,12,390,361,148,23);
-            if(synced)label("B PHASE OFFSET",muted,12,552,361,182,23);
-            else label("Independent rates",muted,15,554,385,180,36);
-        }else label("Varispeed uses independent random motion.",muted,15,390,385,354,36);
-    }else label("Single stage     /     Select Dual to run A into B",muted,15,31,380,820,36);
-    label(active==11?"STUDIO    /    VARISPEED":active>=8?"PEDAL    /    FLANGER":active>=4&&active<=6?"RACK    /    DIGITAL":"ANALOG    /    BBD",teal,12,31,442,500,32);
-    label("0.3.1",muted,13,816,442,55,32);
+        c.text(names[i],knobs[i].getX(),309,knobs[i].getWidth(),25,14,
+               (i==11||i==12)?rack::gold:rack::milk,true);
+    c.text(dual?"DUAL    /    A  >  B":"SINGLE    /    A",113,496,210,26,13,rack::milk);
+    if(active==1)c.text("SEPARATION    /    ms PER SIDE",355,496,345,26,13,rack::silver,true);
+    else if(synced)c.text("MODULATION SYNC    /    B FOLLOWS A",328,496,400,26,13,rack::mint,true);
+    c.text("v0.4.0",816,496,72,26,13,rack::silver,true);
 }

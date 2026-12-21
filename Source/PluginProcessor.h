@@ -14,7 +14,7 @@ public:
     bool isBusesLayoutSupported(const BusesLayout&) const override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "Analog Chorus Collection"; }
+    const juce::String getName() const override { return "Ultimate Chorus Collection"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -67,6 +67,31 @@ private:
         void resetHistory();
         void process(juce::AudioBuffer<float>&, int begin, int end, bool useStudio,
                      PhaseFrame* send, const PhaseFrame* receive, double offset, bool invert);
+        // 1.28 s of first-tap times, packed in microseconds. The editor reads
+        // snapshots only. The audio callback never waits for a reader.
+        struct Sweep {
+            static_assert(std::atomic<uint32_t>::is_always_lock_free);
+            std::array<std::atomic<uint32_t>,256> points{};
+            std::atomic<uint32_t> cursor{0};
+            int countdown=0, period=240;
+            float left=0.f;
+            void clear(){ countdown=0; cursor.store(0,std::memory_order_release); }
+            bool due(){
+                if(countdown>0){--countdown;return false;}
+                countdown=period-1;
+                return true;
+            }
+            void push(float l,float r){
+                auto us=[](float t){return uint32_t(juce::jlimit(0.f,65535.f,t*1000.f+.5f));};
+                const auto pos=cursor.load(std::memory_order_relaxed);
+                points[pos&255].store(us(l)|(us(r)<<16),std::memory_order_relaxed);
+                cursor.store(pos+1,std::memory_order_release);
+            }
+            void record(int channel,int count,float ms){
+                if(channel==0)left=ms;
+                if(channel+1==count)push(left,ms);
+            }
+        } sweep;
         uint32_t randomSeed = 0;
         double phaseShift = 0.;
         float polarity = 1.f;
@@ -121,5 +146,15 @@ private:
     bool wasDual=false;
     int currentLatency() const;
     void timerCallback() override;
+public:
+    int readSweep(bool second,std::array<uint32_t,256>& out) const {
+        const auto& scope=second?b.sweep:a.sweep;
+        const auto end=scope.cursor.load(std::memory_order_acquire);
+        const auto count=juce::jmin(end,uint32_t(256));
+        for(uint32_t i=0;i<count;++i)
+            out[i]=scope.points[(end-count+i)&255].load(std::memory_order_relaxed);
+        return (int)count;
+    }
+private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChorusProcessor)
 };

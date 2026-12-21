@@ -135,4 +135,22 @@ int main(){
   printf("DMM engine %d impulse gap %ld samples at 48 kHz\n",engine,(long)gap);
   assert(std::abs(gap-384)<=2);
  }
+ // Confirm the editor sees independent A and B clock targets, including wrap.
+ New scope;
+ setup(scope,1);setup(scope,1,"b_");
+ auto& sv=scope.parameters.v;
+ sv["chain"]=1;sv["link"]=1;sv["depth"]=0;sv["b_depth"]=0;
+ sv["dmmEngine"]=1;sv["dmmSeparation"]=4;sv["b_dmmSeparation"]=1;
+ scope.prepareToPlay(48000,128);
+ std::array<uint32_t,256> samples{};
+ assert(scope.readSweep(false,samples)==0);
+ for(int i=0;i<500;++i)run(scope,signal(2,128));
+ for(bool slot:{false,true}){
+  assert(scope.readSweep(slot,samples)==256);
+  for(auto pair:samples){
+   assert((pair&65535u)==(slot?9000u:18000u));
+   assert((pair>>16)==(slot?11000u:26000u));
+  }
+ }
+ puts("Independent scope timing and wrap passed");
 }

@@ -5,14 +5,14 @@
 namespace {
 constexpr double pi=3.14159265358979323846;
 float clampf(float x,float lo,float hi) {return juce::jlimit(lo,hi,x);}
-float onePole(float x,float& state,float hz,double sr)
+float onePole(float x,float& state,float a)
 {
-    const float a=std::exp(-2.0f*(float)pi*hz/(float)sr);
+
     state=a*state+(1.0f-a)*x; return state;
 }
-float highpass(float x,float& lastIn,float& lastOut,float hz,double sr)
+float highpass(float x,float& lastIn,float& lastOut,float a)
 {
-    const float a=std::exp(-2.0f*(float)pi*hz/(float)sr);
+
     const float y=a*(lastOut+x-lastIn); lastIn=x; lastOut=y; return y;
 }
 }
@@ -36,7 +36,7 @@ float ChorusProcessor::Stage::Voice::read(float delaySamples) const
     if(n<4 || !std::isfinite(delaySamples)) return 0.0f;
     const float p=(float)write-clampf(delaySamples,1.0f,(float)n-3.0f);
     const int i=(int)std::floor(p); const float frac=p-(float)i;
-    const auto at=[&](int index) {index%=n; if(index<0) index+=n; return index<valid?delay[(size_t)index]:0.f;};
+    const auto at=[&](int index) {if(index<0)index+=n;else if(index>=n)index-=n; return index<valid?delay[(size_t)index]:0.f;};
     // Cubic Hermite interpolation keeps moving-delay pitch modulation smooth.
     const float a=at(i-1),b=at(i),c=at(i+1),d=at(i+2);
     const float c0=b,c1=0.5f*(c-a),c2=a-2.5f*b+2.0f*c-0.5f*d,c3=0.5f*(d-a)+1.5f*(b-c);
@@ -46,7 +46,7 @@ void ChorusProcessor::Stage::Voice::push(float x)
 {
     if(delay.empty()) return;
     if(valid<(int)delay.size()) ++valid;
-    delay[(size_t)write]=std::isfinite(x)?x:0.0f; write=(write+1)%(int)delay.size();
+    delay[(size_t)write]=std::isfinite(x)?x:0.0f; if(++write==(int)delay.size())write=0;
 }
 juce::AudioProcessorValueTreeState::ParameterLayout ChorusProcessor::createLayout()
 {
@@ -162,6 +162,7 @@ void ChorusProcessor::Stage::prepare(double sr,uint32_t seed)
 {
     fs=sr;
     randomSeed=seed;
+    sweep.period=juce::jmax(1,(int)std::round(fs/200.));
     for(auto& channel:voices) for(auto& voice:channel) voice.reset((int)(fs*0.85)+16);
     for(auto& line:studio) line.reset((int)(fs*0.08)+16);
     transport.travel.resize((size_t)(.016*fs)+8);
@@ -170,6 +171,7 @@ void ChorusProcessor::Stage::prepare(double sr,uint32_t seed)
 void ChorusProcessor::Stage::resetHistory()
 {
     for(auto& line:studio) line.clearHistory();
+    sweep.clear();
     studioReady=wasLinked=false;
     previousLine=-1; // The next model selection also invalidates every BBD packet.
 }
@@ -228,6 +230,7 @@ void ChorusProcessor::Stage::renderStudio(juce::AudioBuffer<float>& buffer,int c
         params.varispeed->load()*.01};
     if(!studioReady)
     {
+        sweep.clear();
         studioControls=target;
         transport.reset(gap,randomSeed);
         studioReady=true;
@@ -243,6 +246,10 @@ void ChorusProcessor::Stage::renderStudio(juce::AudioBuffer<float>& buffer,int c
         const double lag=transport.step(gap,1.-speed,depth/6.,rate/fs,inertia);
         const double excursion=juce::jlimit(0.,gap*.5,lag-gap);
         const double left=gap-excursion, right=gap+excursion;
+        if(sweep.due()){
+            const float delta=channels==1?0.f:(float)(spread*excursion*1000./fs);
+            sweep.push(6.f-delta,6.f+delta);
+        }
         for(int ch=0;ch<channels;++ch)
         {
             auto& line=studio[(size_t)ch];
@@ -315,6 +322,7 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
     if(changed)
     {
         for(auto& channel:voices) for(auto& voice:channel) voice.clearHistory();
+        sweep.clear();
         previousLine=lineId;
     }
     const float targetDmmFeedback=params.dmmFeedback->load();
@@ -342,6 +350,26 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
             remaining[i]=ramp;
         }
     }
+    // All cutoffs are constant for the selected model in this block.
+    const auto pole=[this](float hz){return std::exp(-2.f*(float)pi*hz/(float)fs);};
+    const bool midiverb=model==4;
+    const bool spx=model==5||model==6;
+    const float prePole=pole(model==0?1050.f:model==1?760.f:model==7?1400.f:1200.f);
+    const float dcPrePole=pole(18.f), envPole=pole(model==1?38.f:52.f);
+    const float antiAliasPole=pole(model==1?5300.f:model==7?7000.f:8500.f);
+    const float adcPole=pole(midiverb?6500.f:model==5?12000.f:18000.f);
+    const float preFlangePole=pole(model==8?12000.f:model==9?6500.f:7500.f);
+    const float hpFlangePole=pole(20.f), mistressPole=pole(1500.f);
+    const float feedbackPole=pole(model==1?3600.f:model==8?8500.f:model==9?5000.f:5200.f);
+    const float dePole=pole(model==1?4300.f:6200.f);
+    const float dcPole=pole(model==1?28.f:55.f);
+    const float dacPole=pole(midiverb?5700.f:model==5?11500.f:17000.f);
+    const float tonePole=pole(flanger?(model==8?5500.f:6500.f):bandwidth[model]);
+    const float dcDigitalPole=pole(midiverb?95.f:24.f);
+    const float postPole=pole(model==8?9000.f:model==9?5200.f:6200.f);
+    float triPole[3]{};
+    if(model==3)for(int vIndex=0;vIndex<3;++vIndex)
+        triPole[vIndex]=pole(bandwidth[3]*(.91f+.09f*vIndex));
     for(int sample=begin;sample<end;++sample)
     {
         for(size_t i=0;i<controls.size();++i)
@@ -353,11 +381,13 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
             // Smooth automation along the shortest arc, including 359 -> 0 degrees.
             phaseShift+=std::remainder(offset-phaseShift,1.)/juce::jmax(1.,.005*fs);
         }
+        const bool capture=sweep.due();
         const auto& [rate,depth,mix,width,drive,gain,dmmDelay,dmmShortDelay,dmmFeedback,flangeManual,flangeFeedback,dmmSeparation]=controls;
         for(int ch=0;ch<channels;++ch)
         {
             const float dry=buffer.getSample(ch,sample);
-            float wet=0.0f;
+            // SPX taps have identical ADC, dither seed and input history per channel.
+            float spxInput=0.f, wet=0.f;
             for(int v=0;v<voicesUsed;++v)
             {
                 auto& s=voices[(size_t)ch][(size_t)v];
@@ -429,35 +459,35 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                 // remains unverified, so 23.4 kHz is an explicit approximation.
                 constexpr double midiVerbProcessingHz=23437.5; // DASP-16 internal tick rate, documented by independent emulation research.
                 const float delaySamples=(float)((model==4?midiVerbProcessingHz:fs)*0.001)*juce::jmax(1.0f,dMs);
+                if(capture&&v==0&&(midiverb||spx))sweep.record(ch,channels,dMs);
                 float input=dry;
                 // Independent analogue front-ends: CE-2 BBD, DMM preamp/BBD,
                 // and Dimension BBD. These are informed approximations, not SPICE.
                 if(model<=3||model==7)
                 {
-                    const float preHz=model==0?1050.f:(model==1?760.f:(model==7?1400.f:1200.f));
-                    const float preLow=onePole(input,s.pre,preHz,fs);
+                    const float preLow=onePole(input,s.pre,prePole);
                     const float emphasized=input+(model==1?.22f:.38f)*(input-preLow);
                     if(model==1) {
                         // Deluxe Memory Man preamp: soft asymmetric 9V-era
                         // analogue gain and AC-coupled signal path.
                         const float preGain=1.2f+3.2f*drive;
                         input=std::tanh(preGain*emphasized+.075f)-std::tanh(.075f);
-                        input=highpass(input,s.preDcIn,s.preDc,18.f,fs);
+                        input=highpass(input,s.preDcIn,s.preDc,dcPrePole);
                     } else input=model==0?emphasized:std::tanh(emphasized*1.08f);
                     // Compress before the BBD. Expansion uses the return envelope.
-                    const float envelope=onePole(std::abs(input),s.env,model==1?38.f:52.f,fs);
+                    const float envelope=onePole(std::abs(input),s.env,envPole);
                     const float compGain=1.f/std::sqrt(1.f+4.f*envelope);
                     if(model!=0) input*=compGain;
                     // Clock-limited anti-aliasing before BBD.
-                    input=onePole(input,s.antiAlias,model==1?5300.f:(model==7?7000.f:8500.f),fs);
+                    input=onePole(input,s.antiAlias,antiAliasPole);
                 }
+                else if(spx&&v>0)input=spxInput;
                 else if(model>=4&&model<=6)
                 {
                     // Model-specific converter input: separate analogue
                     // anti-alias filters, quantisation, and reconstruction.
-                    const bool midiverb=model==4;
-                    const float adcHz=midiverb?6500.f:(model==5?12000.f:18000.f);
-                    input=onePole(input,s.adcLow,adcHz,fs);
+                    
+                    input=onePole(input,s.adcLow,adcPole);
                     input=std::tanh(input*(midiverb?1.12f:1.035f));
                     const float steps=midiverb?8192.f:(model==5?16384.f:32768.f);
                     // Deterministic triangular dither avoids low-level
@@ -467,9 +497,9 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                     s.rng=s.rng*1664525u+1013904223u;
                     const float d2=(float)((s.rng>>8)&65535u)/65535.f;
                     if(midiverb) s.dither=(d1-d2)/steps;
-                    else input=std::round(input*steps+d1-d2)/steps;
+                    else spxInput=input=std::round(input*steps+d1-d2)/steps;
                 }
-                else if(!flanger) input=onePole(input,s.antiAlias,9000.f,fs);
+
                 // DMM feedback is injected at the BBD input, through its own
                 // filtered, bounded analogue loop. Other models remain feed-forward.
                 if(model==1 && dmmFeedback>0.f)
@@ -480,10 +510,9 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                 }
                 if(flanger)
                 {
-                    const float preCut=model==8?12000.f:(model==9?6500.f:7500.f);
-                    input=onePole(input,s.flPre1,preCut,fs);
-                    input=onePole(input,s.flPre2,preCut,fs);
-                    input=highpass(input,s.flHpIn,s.flHpOut,20.f,fs);
+                    input=onePole(input,s.flPre1,preFlangePole);
+                    input=onePole(input,s.flPre2,preFlangePole);
+                    input=highpass(input,s.flHpIn,s.flHpOut,hpFlangePole);
                     // Resonance/Color acts in the feedback loop, before the delay.
                     // Prevent runaway with bounded feedback while preserving polarity.
                     // BF-2 and Polychorus expose bipolar regeneration. Mistress
@@ -493,7 +522,7 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                     {
                         // Emphasise the incoming guitar only. Recirculating
                         // the treble boost on each repeat can drive loop gain above one.
-                        const float low=onePole(input,s.pre,1500.f,fs);
+                        const float low=onePole(input,s.pre,mistressPole);
                         input=low+1.7f*(input-low);
                     }
                     const float loop=input+regen*s.feedbackSample;
@@ -528,6 +557,7 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                         clockHz=juce::jlimit(flanger?2500.:3000.,ceiling,
                                               cells*1000./juce::jmax(.5f,dMs));
                     }
+                    if(capture&&v==0)sweep.record(ch,channels,(float)(cells*1000./clockHz));
                     s.clockPhase+=clockHz/fs;
                     // At extreme host rates, process every elapsed clock tick
                     // to avoid losing bucket transfers.
@@ -551,7 +581,7 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                         const float transferred=efficiency*sampled+(1.f-efficiency)*previous;
                         s.bbdInput=sampled;
                         s.bbd[(size_t)s.bbdWrite]=juce::jlimit(-1.5f,1.5f,transferred);
-                        s.bbdWrite=(s.bbdWrite+1)%packets;
+                        if(++s.bbdWrite==packets)s.bbdWrite=0;
                         s.previousBbd=s.heldBbd;
                         s.heldBbd=stored;
                     }
@@ -580,46 +610,45 @@ void ChorusProcessor::Stage::process(juce::AudioBuffer<float>& buffer,int begin,
                 }
                 else
                 {
-                    delayed=s.read(delaySamples);
-                    s.push(input);
+                    // All six SPX reads precede the one write. Each tap retains
+                    // its own modulation and reconstruction filters.
+                    auto& line=voices[(size_t)ch][0];
+                    delayed=line.read(delaySamples);
+                    if(v==voicesUsed-1)line.push(spxInput);
                 }
-                if(model==1) s.feedbackSample=onePole(delayed,s.feedbackLow,3600.f,fs);
+                if(model==1) s.feedbackSample=onePole(delayed,s.feedbackLow,feedbackPole);
                 if(flanger)
                 {
-                    const float fbCutoff=model==8?8500.f:(model==9?5000.f:5200.f);
-                    s.feedbackSample=onePole(delayed,s.feedbackLow,fbCutoff,fs);
+                    s.feedbackSample=onePole(delayed,s.feedbackLow,feedbackPole);
                 }
                 if(model<=3||model==7)
                 {
-                    const float cutoff=model==3?bandwidth[model]*(.91f+.09f*v):bandwidth[model];
-                    delayed=onePole(delayed,s.tone,cutoff,fs);
+                    delayed=onePole(delayed,s.tone,model==3?triPole[v]:tonePole);
                     // Matched envelope expansion and de-emphasis; the
                     // nonlinear BBD output is intentionally subtle.
                     // Track the returning packet, so a new pick attack cannot
                     // change the gain of audio already travelling through the BBD.
-                    const float rectified=onePole(std::abs(delayed),s.returnEnv,model==1?38.f:52.f,fs);
+                    const float rectified=onePole(std::abs(delayed),s.returnEnv,envPole);
                     const float expansion=std::sqrt(1.f+4.f*rectified);
                     if(model!=0) delayed=std::tanh(delayed*expansion*1.08f);
-                    delayed=onePole(delayed,s.deEmphasis,model==1?4300.f:6200.f,fs);
-                    delayed=highpass(delayed,s.dcIn,s.dc,model==1?28.f:55.f,fs);
+                    delayed=onePole(delayed,s.deEmphasis,dePole);
+                    delayed=highpass(delayed,s.dcIn,s.dc,dcPole);
                 }
                 else if(model>=4&&model<=6)
                 {
-                    const bool midiverb=model==4;
-                    delayed=onePole(delayed,s.dacLow,midiverb?5700.f:(model==5?11500.f:17000.f),fs);
-                    delayed=onePole(delayed,s.tone,bandwidth[model],fs);
-                    delayed=highpass(delayed,s.dcIn,s.dc,midiverb?95.f:24.f,fs);
+                    delayed=onePole(delayed,s.dacLow,dacPole);
+                    delayed=onePole(delayed,s.tone,tonePole);
+                    delayed=highpass(delayed,s.dcIn,s.dc,dcDigitalPole);
                 }
                 else
                 {
-                    delayed=onePole(delayed,s.tone,flanger?(model==8?5500.f:6500.f):bandwidth[model],fs);
+                    delayed=onePole(delayed,s.tone,tonePole);
                     if(flanger)
                     {
-                        const float postCut=model==8?9000.f:(model==9?5200.f:6200.f);
-                        delayed=onePole(delayed,s.flPost1,postCut,fs);
-                        delayed=onePole(delayed,s.flPost2,postCut,fs);
+                        delayed=onePole(delayed,s.flPost1,postPole);
+                        delayed=onePole(delayed,s.flPost2,postPole);
                     }
-                    if(model==9) {const float low=onePole(delayed,s.deEmphasis,1500.f,fs);delayed=low+(delayed-low)/1.7f;}
+                    if(model==9) {const float low=onePole(delayed,s.deEmphasis,mistressPole);delayed=low+(delayed-low)/1.7f;}
                 }
                 // Different digital architectures: Midiverb uses two complementary
                 // moving taps; SPX90 and SPX990 use multiple decorrelated

@@ -1,4 +1,8 @@
-# Analog Chorus Collection 0.3.1
+# Ultimate Chorus Collection 0.4.0
+
+The rack editor replaces the earlier Analog Chorus Collection interface. Browse models with the arrows or model display. In Dual mode select A or B to edit the corresponding stage. Its first delay tap appears at the right with current left and right times in milliseconds. The teal solid trace is left, dashed amber is right. The display covers about 1.28 seconds on a shared automatic scale. It shows delay targets from the modulation engine, including the simulated BBD clock limits. Varispeed shows the width-weighted moving heads. The display waits for the audio callback and holds when processing stops.
+
+The DSP calculates fixed filter coefficients once per processing chunk, wraps delay indices with comparisons and shares the SPX input converter and delay history between taps within each channel. Each tap retains its own read position and output filters. In a standalone Linux DSP harness, the median reduction in thread time across 12 models was 25% compared with 0.3.1 (48 kHz stereo, 128 frames, three runs, two tones and filtered noise). The CPU comparison includes collecting the display samples but excludes drawing and the DAW. Outputs matched sample for sample in these renders. Single/Dual and model switching were also compared at 44.1, 48 and 96 kHz.
 
 ## DMM Stereo Separation
 
@@ -21,7 +25,7 @@ Varispeed Ensemble uses nonperiodic random motion and runs independently in eith
 Run `bash Tests/Serial/run.sh` in a checkout with 0.2.4 history, Python 3 and a C++17 compiler. The harness extracts the processor DSP into a small buffer and parameter adapter. It tests Single against 0.2.4, all independent serial pairs, periodic sync and rate restoration, channel isolation, LFO Swap, offset and block boundaries. The editor, host automation and preset loading require a separate JUCE build.
 
 
-JUCE 8.0.10, C++17, VST3 and standalone. The product name, plugin code and original parameter positions are unchanged.
+JUCE 8.0.10, C++17, VST3 and standalone. The plugin code, bundle ID and original parameter positions are unchanged. The VST3 name has changed. Avoid installing two versions with the same plugin ID together.
 
 ## Varispeed Ensemble
 

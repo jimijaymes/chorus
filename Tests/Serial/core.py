@@ -12,7 +12,10 @@ def make(folder,name):
   methods+=extract('void ChorusProcessor::Stage::bind','void ChorusProcessor::timerCallback').replace('ChorusProcessor',name)
   init='a.bind(parameters,"");b.bind(parameters,"b_");dual=&parameters.v["chain"];linked=&parameters.v["link"];offsetDegrees=&parameters.v["phaseOffset"];swapLfo=&parameters.v["swapLfo"];'
   pre+='int currentLatency() const;' if 'int currentLatency' not in pre else ''
- else:init=''
+ else:
+  init=''
+  methods=c[c.index('float onePole'):c.index('\n}\nvoid ChorusProcessor::')]+methods
+  methods=methods.replace('onePole(', 'legacyPole(').replace('highpass(', 'legacyHighpass(')
  pre=pre.replace('private:','public:').replace('void timerCallback() override;','')
  return 'struct '+name+''' {
  juce::AudioProcessorValueTreeState parameters;
